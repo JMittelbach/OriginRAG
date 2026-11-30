@@ -1,4 +1,5 @@
 import pytest
+import time
 
 from originrag.retrieval.paper_lookup import citation_lookup, citation_candidates
 from originrag.paper_discussion import mentioned_papers
@@ -52,6 +53,172 @@ def test_no_joint_match_does_not_expand_to_wrong_papers(chat):
     app, _ = chat
     r = app.run_turn("Show me the latest X9D paper in Nature Comm", {})
     assert r["sources"] == [] and "No title" in r["answer"]
+
+
+@pytest.mark.parametrize('question', [
+    'Show me the latest X9B paper in natuer comm from my library.',
+    'In my library, show me the latest X9B paper in Nature Comm.',
+    'Give me the newest X9B paper from Nature Comm in our corpus.',
+    'Zeig mir das neueste X9B Paper aus Nature Comm aus meiner Bibliothek.',
+])
+def test_library_scope_is_separate_from_publication_venue(chat, monkeypatch, question):
+    app, _ = chat
+    monkeypatch.setattr(web_chat.ask_corpus, 'run_question', lambda *a, **kw: pytest.fail('Unneeded retrieval'))
+    result = app.run_turn(question, {})
+    assert [p['paper_id'] for p in result['sources']] == ['new']
+
+
+@pytest.mark.parametrize('question', [
+    'Find the Nguyen 2026 Nature paper about sensors in my library.',
+    'In my library, find the Nguyen 2026 Nature paper about sensors.',
+    'Now find the Nature paper Novel sensor calibration methods.',
+])
+def test_author_year_identity_survives_library_location(chat, monkeypatch, question):
+    app, rows = chat
+    rows.append({**paper('sensor', 'Novel sensor calibration methods', '2026', 'Nature'), 'author': 'Nguyen'})
+    monkeypatch.setattr(web_chat.ask_corpus, 'run_question', lambda *a, **k: pytest.fail('Unneeded retrieval'))
+    result = app.run_turn(question, {})
+    assert result['paper_id'] == 'sensor' and result['source_scope'] == 'metadata'
+    monkeypatch.setattr(app, 'discuss', lambda session, q, settings, paper_id, *a, **k: paper_id)
+    assert app.run_turn('Summarize what they actually manipulated and measured.', {}) == 'sensor'
+
+
+def test_method_chat_keeps_identity_through_summary_quote_and_reload(chat, monkeypatch):
+    app, rows = chat
+    article = {**paper('sensor', 'Novel sensor calibration methods', '2026', 'Nature'), 'author': 'Nguyen'}
+    rows.append(article)
+    monkeypatch.setattr(web_chat.ask_corpus, 'run_question', lambda *a, **k: pytest.fail('Unexpected corpus search'))
+    app.run_turn('Find the Nguyen 2026 Nature paper about sensors in my library.', {})
+    def discuss(session, q, settings, paper_id, *args, **kwargs):
+        return app.save_discovery_turn(session, q, dict(task='paper_discussion', paper_id=paper_id,
+            sources=[article], answer='The calibration attempt failed. The stabilization experiment was a separate system.'),
+            time.monotonic())
+    monkeypatch.setattr(app, 'discuss', discuss)
+    for q in [
+        'Did their calibration work? Distinguish it from the stabilization experiment.',
+        'Now summarize the experimental evidence in three sentences without mixing up those systems.',
+        'Give me a short exact quotation about the failed calibration.',
+        'What should I not claim based on these experiments? Two bullets please.',
+    ]:
+        assert app.run_turn(q, {})['paper_id'] == 'sensor'
+        app.load_session(str(app.session_dir))
+
+
+def test_new_instruction_replaces_pending_question(chat, monkeypatch):
+    app, rows = chat
+    app.run_turn('show me three papers about X9B', {})
+    app.run_turn('What did this paper conclude?', {})
+    result = app.run_turn('Now find the paper Seasonal X9B trends.', {})
+    assert result['paper_id'] == 'new' and result['source_scope'] == 'metadata'
+    assert 'Seasonal X9B trends' in result['answer']
+
+
+def test_return_to_paper_survives_intervening_list_and_reload(chat):
+    app, rows = chat
+    app.run_turn('Find the paper "Measuring X9B".', {})
+    app.run_turn('Find the paper Seasonal X9B trends.', {})
+    app.run_turn('show me three papers about X9B', {})
+    app.load_session(str(app.session_dir))
+    result = app.run_turn('Back to the first paper, not the second: give me its DOI.', {})
+    assert result['paper_id'] == 'old'
+    assert '10.1234/old' in result['answer']
+    result = app.run_turn('Back to the fifth paper: give me its DOI.', {})
+    assert result['task'] == 'library_status' and 'Which paper' in result['answer']
+
+
+def test_unresolved_return_keeps_known_choices_and_recovers_from_short_correction(chat, monkeypatch):
+    app, _ = chat
+    app.run_turn('Find the paper "Measuring X9B".', {})
+    app.run_turn('Find the paper Seasonal X9B trends.', {})
+    r = app.run_turn('Back to the sensor paper: what did they manipulate?', {})
+    assert r['task'] == 'library_status'
+    assert [p['paper_id'] for p in r['sources']] == ['old', 'new']
+    assert r['pending_paper_question'].endswith('what did they manipulate?')
+    app.load_session(str(app.session_dir))
+    monkeypatch.setattr(app, 'discuss', lambda session, q, settings, pid, *a, **kw: (pid, q, kw.get('clarified')))
+    result = app.run_turn('No, the Seasonal one. What were the methods?', {})
+    assert result == ('new', 'No, the Seasonal one. What were the methods?', None)
+
+
+def test_short_reading_choice_requires_unique_literal_identity():
+    from originrag.analysis.chat_commands import named_reading_choice
+    rows = [paper('A', 'Rain sensors', 2020), paper('B', 'Forest measurements', 2021)]
+    assert named_reading_choice('No, the Rain one.', rows) == (rows[0], False)
+    assert named_reading_choice('The Rain one: summarize its methods.', rows) == (rows[0], True)
+    assert named_reading_choice('The unknown one.', rows)[0] is None
+    assert named_reading_choice('Do not choose the Rain one.', rows) is None
+    assert named_reading_choice('The Rain one.', rows + [paper('C', 'Rain calibration', 2022)])[0] is None
+    assert named_reading_choice('No, the Rain one, please.', rows) == (rows[0], False)
+
+
+@pytest.mark.parametrize('question', [
+    'The Seasonal one or the Measuring one. What did they measure?',
+    'The Seasonal one? No, the Measuring one. What did they measure?',
+    'The Seasonal one is not the one I meant.',
+    'The unknown one.',
+    'The first one or second one.',
+])
+def test_unclear_short_correction_stays_in_pending_choices(chat, monkeypatch, question):
+    app, _ = chat
+    app.run_turn('Find the paper "Measuring X9B".', {})
+    app.run_turn('Find the paper Seasonal X9B trends.', {})
+    app.run_turn('Back to the unknown paper: what did they measure?', {})
+    monkeypatch.setattr(app, 'discuss', lambda *a, **kw: pytest.fail('Ambiguous selection'))
+    r = app.run_turn(question, {})
+    assert r['task'] == 'library_status'
+    assert {p['paper_id'] for p in r['sources']} == {'old', 'new'}
+    assert r['pending_paper_question'].endswith('what did they measure?')
+
+
+def test_locator_does_not_swallow_additional_question(chat, monkeypatch):
+    app, _ = chat
+    monkeypatch.setattr(app, 'discuss', lambda session, q, settings, paper_id, *a, **k: paper_id)
+    assert app.run_turn('Find the paper Seasonal X9B trends and summarize it.', {}) == 'new'
+
+
+@pytest.mark.parametrize('action', ['analyze it', 'list its limitations', 'assess its strengths'])
+@pytest.mark.parametrize('separator', [' and ', '; ', '. '])
+def test_locator_does_not_swallow_unlisted_verbs(chat, monkeypatch, action, separator):
+    app, _ = chat
+    monkeypatch.setattr(app, 'discuss', lambda session, q, settings, paper_id, *a, **k: paper_id)
+    assert app.run_turn('Find the paper Seasonal X9B trends' + separator + action, {}) == 'new'
+
+
+@pytest.mark.parametrize('question', [
+    'Find the limitations of the paper Seasonal X9B trends.',
+    'Show me the weaknesses of the paper Seasonal X9B trends.',
+    'Show all references from Seasonal X9B trends.',
+])
+def test_content_request_is_not_a_locator(chat, monkeypatch, question):
+    app, _ = chat
+    monkeypatch.setattr(app, 'discuss', lambda session, q, settings, paper_id, *a, **k: paper_id)
+    assert app.run_turn(question, {}) == 'new'
+
+
+@pytest.mark.parametrize('question,expected', [
+    ('"How sensor arrays fail"', 'What did this paper conclude?'),
+    ('Now assess How sensor arrays fail.', None),
+])
+def test_clarification_distinguishes_title_words_from_instructions(chat, monkeypatch, question, expected):
+    app, rows = chat
+    rows.append(paper('sensor', 'How sensor arrays fail', '2026'))
+    import time
+    app.save_discovery_turn(app.session_dir, 'What did this paper conclude?', dict(
+        task='library_status', sources=rows, pending_paper_question='What did this paper conclude?',
+        answer='Which title?'), time.monotonic())
+    def discuss(session, q, settings, paper_id, *a, clarified=None, **k):
+        assert clarified == expected
+        return paper_id
+    monkeypatch.setattr(app, 'discuss', discuss)
+    assert app.run_turn(question, {}) == 'sensor'
+
+
+@pytest.mark.parametrize('question', [
+    'Show me the latest X9B paper in Nature Comm not in my library.',
+    'Show me the latest X9B paper in Nature Comm from my library and summarize it.',
+])
+def test_scope_cleanup_does_not_erase_exclusions_or_additional_tasks(question):
+    assert citation_lookup(question) is None
 
 
 @pytest.mark.parametrize('question', [

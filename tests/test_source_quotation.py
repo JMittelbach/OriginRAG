@@ -13,6 +13,12 @@ from originrag.paper_discussion import discussion_prompt
     "Show me the source for that statement: one short quotation with its PDF page.",
     "Please quote the sentence about humidity.", "Gib mir ein wörtliches Zitat dafür.",
     "Zeig mir die genaue Textstelle, bitte wörtlich.",
+    "Show me the exact passage about the unsuccessful complementation.",
+    "Give me the original wording about the control.",
+    "Show the exact passage reporting no significant difference.",
+    "Zeig mir die genaue Textstelle ohne einen gemessenen Unterschied.",
+    "Zeig mir die genaue Textstelle zur Kontrolle.",
+    "Where exactly does the paper support that?",
 ])
 def test_explicit_quotation_request(question):
     assert wants_quotation(question)
@@ -24,6 +30,7 @@ def test_explicit_quotation_request(question):
     "Give two short quotations about sampling.", "Give me quotations about sampling.",
     "Quote the statement and explain its limitation.", "Explain the limitation and quote its source.",
     "Zitiere den Satz und erkläre die Einschränkung.",
+    "Do not show me the exact passage.", "Show the exact passage and explain it.",
 ])
 def test_explanation_is_not_replaced_with_a_quote(question):
     assert not wants_quotation(question)
@@ -115,3 +122,14 @@ def test_web_displays_selected_source_even_if_model_adds_fake_wording(tmp_path, 
     assert result["task"] == "paper_discussion"
     assert "We did not directly measure humidity" in result["answer"]
     assert "FAKE WORDING" not in result["answer"] and "[PDF p. 4]" in result["answer"]
+def test_measurement_limitation_quote_is_not_crowded_out_by_generic_only_or_limited():
+    from originrag.analysis.source_quotation import quotation_candidates
+    sentence = ('We did not directly measure the presence of the sensor material on the surface, '
+                'instead relying on indirect measurements to infer protein activity.')
+    pages = [{'page': i + 1, 'text': f'Protein {i} was the only marker associated with this limited sample.'}
+             for i in range(20)]
+    pages.append({'page': 23, 'text': sentence})
+    candidates = quotation_candidates(pages,
+        'Show one exact sentence from the paper about the protein measurement limitation.',
+        [('Did they directly measure surface protein?', 'They did not directly measure surface protein.')])
+    assert candidates[0]['page'] == 23 and candidates[0]['text'] == sentence

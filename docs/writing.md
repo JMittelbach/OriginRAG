@@ -21,6 +21,10 @@ Open **Folio → New document**, choose a starter, or import a DOCX or Folio JSO
 file. Use the ribbon to format text and paragraphs. Changes save automatically;
 wait for **Saved** before closing the page. Ctrl/Cmd+S saves immediately.
 
+**Format Painter** copies formatting once; double-click it to keep applying it,
+then press **Esc** to stop. Use the arrow keys to move through ribbon controls,
+and **Ctrl+H** to open Replace while editing, including on Mac.
+
 **Home → Format painter** copies the first selected text's formatting and
 paragraph spacing. Select the destination text to apply it once, or press
 Escape to cancel. Links, note identities and heading structure stay intact.
@@ -123,7 +127,7 @@ different document or layout model. Microsoft also distinguishes its
 
 | Area | Folio support and boundaries |
 | --- | --- |
-| Text and paragraphs | Common character formatting, fonts, colours, headings, lists, alignment, before/after spacing and indentation. Arbitrary Word themes and custom style inheritance are not reproduced. |
+| Text and paragraphs | Common character formatting, fonts, colours, headings, lists, alignment, before/after spacing and indentation. Common Word style inheritance and theme colours/Latin fonts are imported as static formatting, not a live Word theme or style system. |
 | Design | Four document-wide formatting presets with previews and undo. Word theme inheritance, watermarks and page borders are unsupported. Origin's Appearance setting changes the interface rather than the document. |
 | Drawing | Pen, highlighter, eraser, colour, thickness, undo/redo, and mouse/trackpad/touch input on a drawing canvas. Sketches are inserted as PNG pictures, not editable Word ink. |
 | Insert objects | Basic in-flow shapes, pictures, drawings, tables, links, dates, symbols and manual captions are supported. Floating shapes, shape text, SmartArt, charts and editable equations are unsupported. |
@@ -141,6 +145,8 @@ warnings: unsupported structures can be simplified or omitted. A successful
 import means that editable content was loaded, not that the original layout,
 all document parts or every Word feature survived. Externally edited DOCX files
 are parsed again rather than trusting stale Folio round-trip metadata.
+Content controls are imported as their displayed text or tables, not as live
+Word form controls. Table style rules and non-Latin theme fonts can still differ.
 
 These distinctions matter particularly for Word's
 [anchored and wrapped pictures](https://support.microsoft.com/en-gb/word/wrap-text-and-move-pictures-in-word),

@@ -33,6 +33,18 @@ def test_explicit_external_search_preserves_topic(message, topic):
     assert request.query == topic
 
 
+@pytest.mark.parametrize('message', [
+    'Find two recent papers online about sensor calibration, not from my library.',
+    'Find two recent papers online about sensor calibration, not in my corpus.',
+    'Suche zwei neue Paper online über sensor calibration, nicht aus meiner Bibliothek.',
+])
+def test_excluding_local_search_does_not_cancel_explicit_web_search(message):
+    request = web_search_request(message)
+    assert request and not request.prompt and request.needs_planning
+    assert request.query == 'sensor calibration'
+    assert request.limit == 2
+
+
 @pytest.mark.parametrize("message", [
     "Find papers about microscopy", "Find new papers in my library about microscopy",
     "Don't search the web; find papers about graphs in my library",
@@ -86,7 +98,8 @@ def external_app(tmp_path, monkeypatch):
         data = json.loads(prompt.split('\n')[-1])
         request = web_search_request(data['message'])
         topic = request.query if request and request.query else data['message']
-        return json.dumps(plan_data(subject=topic, limit=request.limit if request else 8))
+        return json.dumps(plan_data(subject=topic, limit=request.limit if request else 8,
+                                    since=request.since if request else ''))
     monkeypatch.setattr(WebChatApp, 'discovery_completion', lambda self, *a, **kw: complete(*a, **kw))
     monkeypatch.setattr(web_chat.ask_corpus, 'generate_answer_with_backend', lambda *a, **kw:
                         SimpleNamespace(llm_result=SimpleNamespace(answer='They compared two graph algorithms.', error=None)))
@@ -151,6 +164,79 @@ def test_external_service_failure_is_not_a_library_failure(external_app, monkeyp
     assert result["web_search_failed"]
     assert "not been searched or changed" in result["answer"]
     assert len(web_chat.read_session_turns(app.session_dir)) == 1
+
+
+@pytest.mark.parametrize('mode,queries', [('any', ['penguins diet', 'penguins migration']),
+                                        ('all', ['penguins diet migration'])])
+def test_local_scope_change_preserves_topic_logic_and_filters(monkeypatch, mode, queries):
+    calls = []
+    def search(request, catalogue, settings, **kwargs):
+        calls.append((request, list(catalogue)))
+        return {'sources': [{'paper_id': 'A', 'title': 'Shared paper', 'year': '2025'}], 'answer': 'A'}
+    monkeypatch.setattr(web_chat, 'quick_paper_list', search)
+    catalogue = [dict(paper_id='A', year='2025', journal='Nature'),
+                 dict(paper_id='B', year='2025', journal='Nature Communications'),
+                 dict(paper_id='C', year='2020', journal='Nature')]
+    plan = dict(query='penguins diet migration', queries=['penguins diet', 'penguins migration'],
+                topic_mode=mode, since='2024', recent=True, limit=2, journal='Nature', journal_mode='only')
+    result = web_chat.library_list_from_web_search(plan, catalogue, WebChatSettings())
+    assert [r.topic for r, _ in calls] == queries
+    assert all(r.newest and r.since == 2024 and r.limit == 2 for r, _ in calls)
+    assert all([p['paper_id'] for p in rows] == ['A'] for _, rows in calls)
+    assert [p['paper_id'] for p in result['sources']] == ['A']
+
+
+def test_topic_alternatives_interleave_deduplicated_local_matches(monkeypatch):
+    def search(request, *args, **kwargs):
+        ids = ['A', 'B'] if request.topic == 'topic A' else ['A', 'C']
+        return {'sources': [dict(paper_id=k, title=k) for k in ids]}
+    monkeypatch.setattr(web_chat, 'quick_paper_list', search)
+    result = web_chat.library_list_from_web_search(dict(query='A or B', topic_mode='any',
+        queries=['topic A', 'topic B'], limit=3), [], WebChatSettings())
+    assert [p['paper_id'] for p in result['sources']] == ['A', 'B', 'C']
+
+
+def test_more_after_web_to_library_switch_keeps_filters_and_avoids_web(external_app, monkeypatch):
+    app, calls = external_app
+    searches = []
+    def local_search(request, catalogue, settings, *, seen_ids=()):
+        searches.append((request, set(seen_ids)))
+        rows = [dict(paper_id=k, title=k) for k in ['A', 'B', 'C'] if k not in seen_ids][:request.limit]
+        return {'sources': rows, 'answer': 'Local papers', 'quick_list': True}
+    monkeypatch.setattr(web_chat, 'quick_paper_list', local_search)
+    app.run_turn('Search the web for two papers about graph algorithms since 2024', {})
+    first = app.run_turn('Now search the same topic in my library instead.', {})
+    assert [p['paper_id'] for p in first['sources']] == ['A', 'B']
+    app.load_session(str(app.session_dir))
+    second = app.run_turn('one more', {})
+    third = app.run_turn('one more', {})
+    assert [p['paper_id'] for p in second['sources']] == ['C']
+    assert third['sources'] == []
+    assert all(r.since == 2024 and r.topic == 'graph algorithms' for r, _ in searches), searches
+    assert searches[-1][1] == {'A', 'B', 'C'}
+    assert len(calls) == 1 and all('web_search' not in r for r in [first, second, third])
+
+
+@pytest.mark.parametrize('question,new_instruction', [
+    ('Actually I meant the first paper. Can you summarize that one instead?', True),
+    ('Actually I meant the first paper.', False),
+])
+def test_selection_correction_retains_only_the_intended_question(external_app, monkeypatch, question, new_instruction):
+    app, calls = external_app
+    app.run_turn('Search the web for papers about graphs', {})
+    earlier = 'What did they measure in this paper?'
+    app.run_turn('Summarize the first paper.', {})
+    app.run_turn(earlier, {})
+    prompts = []
+    def generate(prompt, **kwargs):
+        prompts.append(json.loads(prompt.split('\n', 1)[1]))
+        return SimpleNamespace(llm_result=SimpleNamespace(answer='A brief reply.', error=None))
+    monkeypatch.setattr(web_chat.ask_corpus, 'generate_answer_with_backend', generate)
+    reply = app.run_turn(question, {})
+    assert reply['selected_external_dois'] == ['10.1234/test0']
+    assert (earlier in prompts[-1]['question']) is not new_instruction
+    assert question in prompts[-1]['question']
+    assert len(calls) == 1
 
 
 def test_external_selection_uses_local_fulltext_only_after_import(external_app, monkeypatch):

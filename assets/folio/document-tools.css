@@ -15,6 +15,9 @@
 #folioApp .folio-design-sample :is(span,i){font-size:5px;line-height:1.2}
 #folioApp .folio-design-name{font-size:10px}
 .folio-paragraph-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.folio-paragraph-grid>*{min-width:0}
+.folio-paragraph-preview{margin-top:16px;padding:16px 22px;overflow:hidden;border:1px solid #b8c0c8;border-radius:4px;background:#fff;color:#27313b}
+.folio-paragraph-preview p{font:12px/1.5 Georgia,serif;overflow-wrap:anywhere}
 .folio-table-picker{display:grid;gap:4px;width:min(100%,304px);margin:12px 0 18px}
 .folio-table-picker [role=row]{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
 .folio-table-picker [role=gridcell]{aspect-ratio:1;padding:0;min-width:0;min-height:0;border:1px solid #8896a8;border-radius:3px;background:#fff;cursor:pointer}

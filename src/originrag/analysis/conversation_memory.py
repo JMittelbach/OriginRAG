@@ -86,17 +86,49 @@ def history_turns(turns, paper_id, question, limit=32):
     return [matching[i] for i in sorted(order)], len(matching)
 
 
-def returning_to_paper(question):
-    if re.search(r"\b(?:not|never|don't|dont|nicht|kein\w*)\b", question, re.I):
-        return False
-    return bool(re.search(r"\b(?:back to (?:the |that |our )?(?:previous |original )?paper|"
-                          r"zur[uü]ck (?:zu dem|zum) (?:vorherigen |urspr[uü]nglichen )?paper)\b", question, re.I))
+def paper_identity_context(turns, catalogue, limit=8):
+    """Keep cross-paper references intelligible without importing earlier model claims."""
+    titles = {p.get('paper_id'): str(p.get('title') or '')[:300] for p in catalogue}
+    identities = {}
+    visit = 0
+    last_pid = None
+    for turn in turns:
+        pid = turn.get('paper_id')
+        if turn.get('task') != 'paper_discussion' or not pid:
+            continue
+        if pid != last_pid:
+            visit += 1
+            last_pid = pid
+        identities.setdefault(pid, dict(order_first_discussed=len(identities) + 1, paper_id=pid,
+                               title=titles.get(pid, ''), reader_request=str(turn.get('user') or '')[:240]))
+        identities[pid]['last_discussed_visit'] = visit
+    values = [p for p in identities.values() if p['title']]
+    if len(values) <= limit:
+        return values
+    opening = min(2, max(0, limit))
+    return values[:opening] + (values[-(limit-opening):] if limit > opening else [])
 
 
-def returning_paper_id(question, turns):
-    """Resolve a return within this conversation, not another chat or the catalogue."""
-    if not returning_to_paper(question):
+def _return_command(question):
+    match = re.search(
+        r"\b(?:back to (?:the |that |our )?|zur[uü]ck (?:zu dem|zum) )"
+        r"([^.,:;!?]{0,100}?)\b(?:paper|article|study|artikel|studie)\b", question, re.I)
+    prefix = re.split(r'[.:;!?]', question[:match.start()])[-1] if match else ''
+    if match and re.search(r"\b(?:not|never|don't|dont|nicht|keinesfalls)\b", prefix, re.I):
         return None
+    return match
+
+
+def returning_to_paper(question):
+    return _return_command(question) is not None
+
+
+def returning_paper_id(question, turns, catalogue=()):
+    """Resolve a return within this conversation, not another chat or the catalogue."""
+    command = _return_command(question)
+    if command is None:
+        return None
+    reference = command[1].strip().casefold()
     visits = []
     for turn in turns:
         paper = turn.get("paper_id") if turn.get("task") == "paper_discussion" else None
@@ -104,8 +136,44 @@ def returning_paper_id(question, turns):
             visits.append(paper)
     if not visits:
         return None
-    if re.search(r"\b(?:original|urspr[uü]nglichen)\b", question, re.I):
-        return visits[0]
-    if re.search(r"\b(?:previous|vorherigen)\b", question, re.I) and len(visits) > 1:
-        return visits[-2]
-    return visits[-1]
+    tail = re.split(r'[.:;!?]', question[command.end():], maxsplit=1)[0]
+    clause = reference + ' ' + tail
+    task_tail = re.search(r'^\s+(?:and|und)\s+(?:please\s+|bitte\s+)?'
+                          r'(?:summari[sz]e|read|explain|describe|lies|erkläre)\s+'
+                          r'(?:it|its|that|this|es|dessen|das)\b', tail, re.I)
+    if re.search(r'\b(?:or|oder)\b', clause, re.I) or (
+            re.search(r'\b(?:and|und)\b', clause, re.I) and not task_tail):
+        return None
+    from originrag.retrieval.paper_lookup import catalogue_words
+    titles = {p.get('paper_id'): p.get('title', '') for p in catalogue}
+    first_questions = {}
+    for turn in turns:
+        if turn.get('task') == 'paper_discussion' and turn.get('paper_id') in visits:
+            first_questions.setdefault(turn['paper_id'], turn.get('user', ''))
+    def matches_clues(key, label):
+        return set(catalogue_words(label).split()) <= set(catalogue_words(
+            titles.get(key, '') + ' ' + first_questions.get(key, '')).split())
+    from originrag.analysis.chat_commands import discussion_number
+    unique = list(dict.fromkeys(visits))
+    def resolve(label):
+        order, _, clue = label.partition(' ')
+        number = discussion_number('What about the ' + order + ' paper?')
+        if order in {'original', 'ursprünglichen', 'ursprunglichen'}:
+            candidate = visits[0]
+        elif order in {'previous', 'vorherigen'}:
+            candidate = visits[-2] if len(visits) > 1 else None
+        elif number:
+            candidate = unique[number - 1] if number <= len(unique) else None
+        elif not label:
+            return visits[-1]
+        else:
+            candidates = [key for key in unique if matches_clues(key, label)]
+            return candidates[0] if len(candidates) == 1 else None
+        return candidate if candidate and matches_clues(candidate, clue) else None
+    candidate = resolve(reference)
+    exclusion = re.search(r'\b(?:not|nicht)\s+(?:(?:the|das|dem) )?(.+)', tail, re.I)
+    if exclusion and candidate:
+        label = re.sub(r'\s+(?:paper|article|study|artikel|studie)$', '', exclusion[1].strip(), flags=re.I).casefold()
+        if resolve(label) == candidate or (label and matches_clues(candidate, label)):
+            return None
+    return candidate

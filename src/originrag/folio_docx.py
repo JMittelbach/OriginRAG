@@ -7,6 +7,7 @@ Folio round-trip; after a Word edit, the actual Word body is imported instead.
 from __future__ import annotations
 
 import base64
+import colorsys
 import copy
 import hashlib
 import io
@@ -250,10 +251,19 @@ def export_docx(document):
                     sub(props, 'w:pStyle', {'w:val': 'FolioListContinuation'})
                 if attrs.get('textAlign'):
                     sub(props, 'w:jc', {'w:val': 'both' if attrs['textAlign'] == 'justify' else attrs['textAlign']})
-                if attrs.get('indent') or quote:
-                    sub(props, 'w:ind', {'w:left': attrs.get('indent', 0) * 720 + (720 if quote else 0)})
+                indentation = {}
+                if attrs.get('indentLeft') is not None or attrs.get('indent') or quote:
+                    left = attrs.get('indentLeft', attrs.get('indent', 0) * 36)
+                    indentation['w:left'] = round(left * 20) + (720 if quote else 0)
                 elif numbering is not None and node_index > 0:
-                    sub(props, 'w:ind', {'w:left': (level + 1) * 720})
+                    indentation['w:left'] = (level + 1) * 720
+                if attrs.get('indentRight') is not None:
+                    indentation['w:right'] = round(attrs['indentRight'] * 20)
+                if attrs.get('firstLineIndent') is not None:
+                    first = attrs['firstLineIndent']
+                    indentation['w:hanging' if first < 0 else 'w:firstLine'] = round(abs(first) * 20)
+                if indentation:
+                    sub(props, 'w:ind', indentation)
                 spacing = {}
                 if attrs.get('lineHeight'):
                     spacing.update({'w:line': round(float(attrs['lineHeight']) * 240), 'w:lineRule': 'auto'})
@@ -608,6 +618,25 @@ def import_docx(raw):
         if message not in warnings:
             warnings.append(message)
 
+    def content_children(parent):
+        """Unwrap content controls without treating their properties as content.
+
+        A w:sdt can enclose blocks, runs, table rows or individual cells. Do not
+        use a descendant search: that would also collect cells of nested tables.
+        XML nesting is already bounded by _parse_xml before traversal.
+        """
+        for child in parent:
+            if child.tag == tag('w:sdt'):
+                warn('Word content controls retain their displayed content only; form controls, locks and data bindings are not retained.')
+                content = child.find('w:sdtContent', NS)
+                if content is not None:
+                    yield from content_children(content)
+            elif child.tag == tag('w:customXml'):
+                warn('Custom XML wrappers retain their displayed content only; data bindings are not retained.')
+                yield from content_children(child)
+            elif child.tag != tag('w:customXmlPr'):
+                yield child
+
     for names, message in [
         (('ins', 'del', 'moveFrom', 'moveTo'), 'Tracked insertions are accepted and deletions omitted; revision history is not retained.'),
         (('fldSimple', 'fldChar', 'instrText'), 'Word fields retain their displayed text only; field calculations are not available.'),
@@ -628,6 +657,67 @@ def import_docx(raw):
     if 'word/_rels/document.xml.rels' in files:
         relroot = _parse_xml(files['word/_rels/document.xml.rels'])
         relationships = {r.get('Id'): r.attrib for r in relroot}
+
+    def related_part(kind):
+        relation = next((r for r in relationships.values() if r.get('Type') == NS['r'] + '/' + kind), None)
+        if relation is None:
+            return None
+        target = relation.get('Target', '')
+        path = posixpath.normpath(target.lstrip('/') if target.startswith('/') else posixpath.join('word', target))
+        if relation.get('TargetMode') == 'External' or '\\' in target or not path.startswith('word/') or path not in files:
+            warn('External or missing Word theme/settings relationships were not loaded.')
+            return None
+        return _parse_xml(files[path])
+
+    theme = related_part('theme')
+    theme_fonts, theme_colors = {}, {}
+    if theme is not None:
+        for family in ('major', 'minor'):
+            font = theme.find('a:themeElements/a:fontScheme/a:' + family + 'Font/a:latin', NS)
+            if font is not None:
+                for suffix in ('Ascii', 'HAnsi'):
+                    theme_fonts[family + suffix] = font.get('typeface', '')
+        palette = theme.find('a:themeElements/a:clrScheme', NS)
+        if palette is not None:
+            for entry in palette:
+                color = entry.find('a:srgbClr', NS)
+                system = entry.find('a:sysClr', NS)
+                value = color.get('val', '') if color is not None else system.get('lastClr', '') if system is not None else ''
+                if re.fullmatch(r'[0-9A-Fa-f]{6}', value):
+                    theme_colors[entry.tag.rsplit('}', 1)[-1]] = value
+    settings = related_part('settings')
+    color_mapping = settings.find('w:clrSchemeMapping', NS) if settings is not None else None
+
+    def theme_color(element, value_name='val', theme_name='themeColor', tint_name='themeTint', shade_name='themeShade'):
+        if element is None:
+            return None
+        fallback = element.get(tag('w:' + value_name), '')
+        fallback = fallback if re.fullmatch(r'[0-9A-Fa-f]{6}', fallback) else None
+        name = element.get(tag('w:' + theme_name))
+        if not name:
+            return fallback
+        mapping_key = {'background1': 'bg1', 'background2': 'bg2', 'text1': 't1', 'text2': 't2'}.get(name, name)
+        mapped = color_mapping.get(tag('w:' + mapping_key), name) if color_mapping is not None else name
+        mapped = {'dark1': 'dk1', 'dark2': 'dk2', 'light1': 'lt1', 'light2': 'lt2',
+                  'text1': 'dk1', 'text2': 'dk2', 'background1': 'lt1', 'background2': 'lt2',
+                  'hyperlink': 'hlink', 'followedHyperlink': 'folHlink'}.get(mapped, mapped)
+        value = theme_colors.get(mapped)
+        if value is None:
+            warn('An unavailable Word theme color used its saved RGB fallback where available.')
+            return fallback
+        tint, shade = element.get(tag('w:' + tint_name)), element.get(tag('w:' + shade_name))
+        if tint is not None or shade is not None:
+            modifier = tint if tint is not None else shade
+            if not re.fullmatch(r'[0-9A-Fa-f]{2}', modifier):
+                warn('An invalid Word theme tint/shade used its saved RGB fallback where available.')
+                return fallback
+            # MS-OI29500 17.3.2.6: modify HSL luminance; tint wins over shade.
+            hue, lightness, saturation = colorsys.rgb_to_hls(*(int(value[i:i + 2], 16) / 255 for i in (0, 2, 4)))
+            fraction = int(modifier, 16) / 255
+            lightness = 1 - (1 - lightness) * fraction if tint is not None else lightness * fraction
+            value = ''.join(f'{int(channel * 255 + 1e-9):02X}' for channel in colorsys.hls_to_rgb(hue, lightness, saturation))
+        return value
+
     note_texts = {'footnote': {}, 'endnote': {}}
     imported_notes = 0
 
@@ -675,33 +765,44 @@ def import_docx(raw):
             ):
                 warn('Footnotes/endnotes were imported as plain text; rich formatting, fields and embedded objects inside notes are not retained.')
     note_reference_count = 0
+
+    def val(parent, name, default=None):
+        element = parent.find(name, NS) if parent is not None else None
+        return element.get(tag('w:val'), default) if element is not None else default
+
+    def numbering_level(element):
+        return {'format': val(element, 'w:numFmt', 'decimal'),
+                'start': val(element, 'w:start', '1'),
+                'restart': val(element, 'w:lvlRestart')}
+
     numbering, abstracts = {}, {}
     if 'word/numbering.xml' in files:
         nr = _parse_xml(files['word/numbering.xml'])
         for abstract in nr.findall('w:abstractNum', NS):
             levels = {}
             for level in abstract.findall('w:lvl', NS):
-                fmt = level.find('w:numFmt', NS)
-                start = level.find('w:start', NS)
-                levels[level.get(tag('w:ilvl'), '0')] = (fmt.get(tag('w:val'), 'bullet') if fmt is not None else 'bullet',
-                                                       start.get(tag('w:val'), '1') if start is not None else '1')
+                levels[level.get(tag('w:ilvl'), '0')] = numbering_level(level)
             abstracts[abstract.get(tag('w:abstractNumId'))] = levels
         for number in nr.findall('w:num', NS):
             reference = number.find('w:abstractNumId', NS)
             if reference is not None:
-                levels = dict(abstracts.get(reference.get(tag('w:val')), {}))
+                levels = {key: dict(value) for key, value in abstracts.get(reference.get(tag('w:val')), {}).items()}
                 for override in number.findall('w:lvlOverride', NS):
                     start = override.find('w:startOverride', NS)
                     level = override.get(tag('w:ilvl'), '0')
+                    replacement = override.find('w:lvl', NS)
+                    if replacement is not None:
+                        # A full lvl replaces the abstract format/start, rather
+                        # than merely adjusting its starting number. Word still
+                        # uses the abstract restart rule (MS-OI29500 17.9.10).
+                        restart = levels.get(level, {}).get('restart')
+                        levels[level] = {**numbering_level(replacement), 'restart': restart}
                     if start is not None:
-                        levels[level] = (levels.get(level, ('decimal', '1'))[0], start.get(tag('w:val'), '1'))
+                        levels.setdefault(level, numbering_level(None))['start'] = start.get(tag('w:val'), '1')
                 numbering[number.get(tag('w:numId'))] = levels
 
-    def val(parent, name, default=None):
-        element = parent.find(name, NS) if parent is not None else None
-        return element.get(tag('w:val'), default) if element is not None else default
-
     styles_root = _parse_xml(files['word/styles.xml']) if 'word/styles.xml' in files else ET.Element(tag('w:styles'))
+    default_run_props = styles_root.find('w:docDefaults/w:rPrDefault/w:rPr', NS)
     styles = {style.get(tag('w:styleId')): style for style in styles_root.findall('w:style', NS)}
     default_style = next((key for key, style in styles.items() if style.get(tag('w:type')) == 'paragraph'
                           and style.get(tag('w:default')) in {'1', 'true', 'on'}), 'Normal')
@@ -717,14 +818,30 @@ def import_docx(raw):
             warn('A cyclic or overly deep Word style inheritance chain was simplified.')
         return list(reversed(chain))
 
+    scalar_properties = {tag('w:' + name) for name in
+                         ('b', 'i', 'strike', 'u', 'color', 'shd', 'highlight', 'sz', 'vertAlign')}
+
     def merge_props(elements, kind):
         result = ET.Element(tag('w:' + kind))
 
         def overlay(target, source):
+            if source.tag == tag('w:rFonts'):
+                # At each hierarchy level an explicit font supersedes an older
+                # theme reference, and vice versa (MS-OI29500 17.3.2.26).
+                for explicit, theme in [('ascii', 'asciiTheme'), ('hAnsi', 'hAnsiTheme'),
+                                        ('eastAsia', 'eastAsiaTheme'), ('cs', 'cstheme')]:
+                    if tag('w:' + explicit) in source.attrib or tag('w:' + theme) in source.attrib:
+                        target.attrib.pop(tag('w:' + explicit), None)
+                        target.attrib.pop(tag('w:' + theme), None)
             target.attrib.update(source.attrib)
             for child in source:
                 existing = target.find(child.tag)
                 if existing is None:
+                    target.append(copy.deepcopy(child))
+                elif child.tag in scalar_properties:
+                    # Scalar properties replace the whole earlier declaration:
+                    # <w:b/> is on, even when an ancestor specified val="0".
+                    target.remove(existing)
                     target.append(copy.deepcopy(child))
                 else:
                     overlay(existing, child)
@@ -739,38 +856,57 @@ def import_docx(raw):
         chain = style_chain(val(direct, 'w:pStyle', default_style))
         props = merge_props([styles_root.find('w:docDefaults/w:pPrDefault/w:pPr', NS),
                              *(s.find('w:pPr', NS) for s in chain), direct], 'pPr')
-        run_props = merge_props([styles_root.find('w:docDefaults/w:rPrDefault/w:rPr', NS),
+        run_props = merge_props([default_run_props,
                                  *(s.find('w:rPr', NS) for s in chain)], 'rPr')
         return props, run_props
 
+    def toggle_value(properties, name, default=False):
+        child = properties.find('w:' + name, NS) if properties is not None else None
+        return child.get(tag('w:val'), '1') not in {'0', 'false', 'off'} if child is not None else default
+
     def marks_for(run, base_props=None):
         direct = run.find('w:rPr', NS)
-        props = merge_props([base_props, *(s.find('w:rPr', NS) for s in style_chain(val(direct, 'w:rStyle'))), direct], 'rPr')
+        character_props = merge_props([s.find('w:rPr', NS) for s in style_chain(val(direct, 'w:rStyle'))], 'rPr')
+        props = merge_props([base_props, character_props, direct], 'rPr')
         marks = []
         for name, kind in (('b', 'bold'), ('i', 'italic'), ('u', 'underline'), ('strike', 'strike')):
             element = props.find('w:' + name, NS)
-            if element is not None and element.get(tag('w:val'), '1') not in {'0', 'false', 'off', 'none'}:
+            enabled = element is not None and element.get(tag('w:val'), '1') not in {'0', 'false', 'off', 'none'}
+            if name in {'b', 'i', 'strike'} and (direct is None or direct.find('w:' + name, NS) is None):
+                # ECMA-376 17.7.3: resolve each basedOn chain by nearest value,
+                # then XOR across paragraph and character *style types*.
+                # Word uses docDefaults when a style level has no declaration
+                # (MS-OI29500 17.7.3); table-style formatting is not resolved here.
+                default = toggle_value(default_run_props, name)
+                enabled = toggle_value(base_props, name, default) ^ toggle_value(character_props, name, default) ^ default
+            if enabled:
                 marks.append({'type': kind})
         if val(props, 'w:vertAlign') in {'subscript', 'superscript'}:
             marks.append({'type': val(props, 'w:vertAlign')})
         styles = {}
         font = props.find('w:rFonts', NS)
         if font is not None:
-            name = font.get(tag('w:ascii')) or font.get(tag('w:hAnsi'))
+            font_slot = 'ascii' if font.get(tag('w:asciiTheme')) or font.get(tag('w:ascii')) else 'hAnsi'
+            theme_name = font.get(tag('w:' + font_slot + 'Theme'))
+            name = theme_fonts.get(theme_name) if theme_name else None
+            if theme_name and not name:
+                warn('An unavailable Word theme font used its explicit font fallback where available.')
+            name = name or font.get(tag('w:' + font_slot))
             if name and re.fullmatch(r'[A-Za-z0-9 ,\-\'"]{1,100}', name):
                 styles['fontFamily'] = name
         size = val(props, 'w:sz')
         if size and size.isdigit() and 12 <= int(size) <= 192:
             styles['fontSize'] = str(int(size) / 2).rstrip('0').rstrip('.') + 'pt' if int(size) % 2 else str(int(size) // 2) + 'pt'
-        shade = val(props, 'w:color')
-        if shade and re.fullmatch(r'[0-9A-Fa-f]{6}', shade):
+        shade = theme_color(props.find('w:color', NS))
+        if shade:
             styles['color'] = '#' + shade
         if styles:
             marks.append({'type': 'textStyle', 'attrs': styles})
         highlight = val(props, 'w:highlight')
         shading = props.find('w:shd', NS)
-        if shading is not None and re.fullmatch(r'[0-9A-Fa-f]{6}', shading.get(tag('w:fill'), '')):
-            marks.append({'type': 'highlight', 'attrs': {'color': '#' + shading.get(tag('w:fill'))}})
+        fill = theme_color(shading, 'fill', 'themeFill', 'themeFillTint', 'themeFillShade')
+        if fill:
+            marks.append({'type': 'highlight', 'attrs': {'color': '#' + fill}})
         elif highlight in {'yellow', 'green', 'blue', 'red', 'black', 'white'}:
             marks.append({'type': 'highlight', 'attrs': {'color': highlight}})
         return marks
@@ -780,7 +916,7 @@ def import_docx(raw):
         # Keep a single ordered stream: separating images/breaks from text used
         # to move them to the paragraph end and collapse consecutive page breaks.
         result = []
-        for child in parent:
+        for child in content_children(parent):
             if child.tag == tag('w:hyperlink'):
                 href = relationships.get(child.get(tag('r:id')), {}).get('Target')
                 if child.get(tag('w:anchor')):
@@ -876,7 +1012,7 @@ def import_docx(raw):
                             warn('Word figures were imported as block images in reading order; inline wrapping and floating positions are not retained.')
                     elif element.tag == tag('w:pict'):
                         warn('Legacy VML drawings are not imported; convert them to PNG or JPEG in Word first.')
-            elif child.tag in {tag('w:ins'), tag('w:moveTo'), tag('w:smartTag'), tag('w:sdt'), tag('w:sdtContent'), tag('w:fldSimple')}:
+            elif child.tag in {tag('w:ins'), tag('w:moveTo'), tag('w:smartTag'), tag('w:fldSimple')}:
                 result.extend(inline_elements(child, inherited, base_props))
                 if child.tag == tag('w:fldSimple'):
                     warn('Word fields retain their displayed text only; field calculations are not available.')
@@ -905,8 +1041,26 @@ def import_docx(raw):
         if props is not None and kind != 'codeBlock':
             indent = props.find('w:ind', NS)
             spacing = props.find('w:spacing', NS)
-            if indent is not None and indent.get(tag('w:left'), '').isdigit():
-                attrs['indent'] = min(8, int(indent.get(tag('w:left'))) // 720)
+            if indent is not None:
+                if any(name.endswith('Chars') and value != '0' for name, value in indent.attrib.items()):
+                    warn('Word character-unit indents are not supported; point-based indents are used when present.')
+                for key, names in [('indentLeft', ('start', 'left')), ('indentRight', ('end', 'right')),
+                                   ('firstLineIndent', ('hanging', 'firstLine'))]:
+                    name = next((name for name in names if tag('w:' + name) in indent.attrib), None)
+                    if name is None:
+                        continue
+                    value = indent.get(tag('w:' + name), '')
+                    if not re.fullmatch(r'-?\d{1,12}', value):
+                        warn('An invalid Word paragraph indent was omitted.')
+                        continue
+                    points = int(value) / (-20 if name == 'hanging' else 20)
+                    if abs(points) > 288:
+                        warn('A Word paragraph indent exceeded Folio’s 288 pt limit and was bounded.')
+                    points = min(288, max(-288, points))
+                    if key == 'indentLeft' and points > 0 and points % 36 == 0:
+                        attrs['indent'] = int(points / 36)
+                    else:
+                        attrs[key] = points
             if spacing is not None and spacing.get(tag('w:lineRule'), 'auto') == 'auto' and spacing.get(tag('w:line'), '').isdigit():
                 attrs['lineHeight'] = str(round(max(1, min(3, int(spacing.get(tag('w:line'))) / 240)), 2))
             if spacing is not None:
@@ -944,19 +1098,20 @@ def import_docx(raw):
         num = props.find('w:numPr', NS) if props is not None else None
         if num is not None and val(num, 'w:numId') not in {None, '0'}:
             numid, level = val(num, 'w:numId'), val(num, 'w:ilvl', '0')
-            fmt, start = numbering.get(numid, {}).get(level, ('bullet', '1'))
+            definition = numbering.get(numid, {}).get(level, {})
+            fmt, start = definition.get('format', 'bullet'), definition.get('start', '1')
             list_type = next((key for key, value in LIST_FORMATS.items() if value == fmt), '1')
             list_info = ('orderedList' if fmt != 'bullet' else 'bulletList', numid, level, start, list_type)
             if fmt not in {'bullet', *LIST_FORMATS.values()}:
                 warn('An unsupported custom list numbering format was converted to decimal numbering.')
-        elif style in {'ListBullet', 'ListBullet2', 'ListBullet3', 'ListNumber', 'ListNumber2', 'ListNumber3'}:
+        elif val(num, 'w:numId') != '0' and style in {'ListBullet', 'ListBullet2', 'ListBullet3', 'ListNumber', 'ListNumber2', 'ListNumber3'}:
             list_info = ('bulletList' if 'Bullet' in style else 'orderedList', style, str(int(style[-1]) - 1) if style[-1:].isdigit() else '0', '1', '1')
         if props is not None and props.find('w:pBdr', NS) is not None and not stream:
             nodes = [{'type': 'horizontalRule'}]
         return nodes, list_info
 
     def read_table(table, depth):
-        source_rows = table.findall('w:tr', NS)
+        source_rows = [row for row in content_children(table) if row.tag == tag('w:tr')]
         if not 1 <= len(source_rows) <= 100:
             raise ValueError('DOCX tables support 1–100 rows.')
 
@@ -973,7 +1128,7 @@ def import_docx(raw):
             before = bounded(val(props, 'w:gridBefore', '0'), 0, 100, 'leading grid omission')
             after = bounded(val(props, 'w:gridAfter', '0'), 0, 100, 'trailing grid omission')
             cells = [(cell, bounded(val(cell.find('w:tcPr', NS), 'w:gridSpan', '1'), 1, 100, 'column span'))
-                     for cell in row.findall('w:tc', NS)]
+                     for cell in content_children(row) if cell.tag == tag('w:tc')]
             width = max(width, before + sum(span for _, span in cells) + after)
             row_data.append((row, before, after, cells))
         if not 1 <= width <= 100:
@@ -1024,8 +1179,9 @@ def import_docx(raw):
                         continue
                     warn('An inconsistent vertical table merge was kept as separate cells to retain its contents.')
                 shade = props.find('w:shd', NS) if props is not None else None
-                if shade is not None and re.fullmatch(r'[0-9A-Fa-f]{6}', shade.get(tag('w:fill'), '')):
-                    attrs['backgroundColor'] = '#' + shade.get(tag('w:fill'))
+                fill = theme_color(shade, 'fill', 'themeFill', 'themeFillTint', 'themeFillShade')
+                if fill:
+                    attrs['backgroundColor'] = '#' + fill
                 entry = {'type': 'tableHeader' if header else 'tableCell', 'attrs': attrs, 'content': contents}
                 cells.append(entry)
                 if merge is not None:
@@ -1046,7 +1202,7 @@ def import_docx(raw):
         if depth > 24:
             raise ValueError('DOCX nested tables are too complex.')
         result, list_stack = [], []
-        for element in parent:
+        for element in content_children(parent):
             if element.tag == tag('w:p'):
                 nodes, info = paragraph(element)
                 if info:
@@ -1079,7 +1235,15 @@ def import_docx(raw):
                         number_counters[(numid, level)] = min(100_000, current + 1)
                     for counter in list(number_counters):
                         if counter[0] == numid and counter[1] > level:
-                            del number_counters[counter]
+                            raw_restart = numbering.get(numid, {}).get(str(counter[1]), {}).get('restart')
+                            # One-based restart index; zero means never restart.
+                            # Word also resets on any earlier ancestor, and only
+                            # accepts explicit values 0..7 (MS-OI29500 17.9.10).
+                            restart = int(raw_restart) if raw_restart in {'0', '1', '2', '3', '4', '5', '6', '7'} else counter[1]
+                            if restart > counter[1]:
+                                restart = counter[1]
+                            if level < restart:
+                                del number_counters[counter]
                 else:
                     style = val(element.find('w:pPr', NS), 'w:pStyle', '')
                     if list_stack and (style == 'FolioListContinuation' or style.startswith('ListContinue')):
@@ -1089,9 +1253,6 @@ def import_docx(raw):
                         list_stack.clear()
             elif element.tag == tag('w:tbl'):
                 result.append(read_table(element, depth))
-                list_stack.clear()
-            elif element.tag in {tag('w:sdt'), tag('w:sdtContent')}:
-                result.extend(read_blocks(element, depth + 1))
                 list_stack.clear()
         return result
 

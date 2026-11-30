@@ -1,7 +1,7 @@
 import {closeHistory} from './editor.mjs';
 
 const formattingMarks = new Set(['bold', 'italic', 'underline', 'strike', 'subscript', 'superscript', 'textStyle', 'highlight']);
-const paragraphAttrs = ['textAlign', 'lineHeight', 'spaceBefore', 'spaceAfter', 'indent'];
+const paragraphAttrs = ['textAlign', 'lineHeight', 'spaceBefore', 'spaceAfter', 'indent', 'indentLeft', 'indentRight', 'firstLineIndent'];
 
 export function captureFormatting(editor) {
   const {selection, storedMarks} = editor.state;

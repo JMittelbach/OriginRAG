@@ -34,7 +34,11 @@ def test_general_conversation_does_not_override_research_intent(message):
 
 
 @pytest.mark.parametrize('message', ['Make that shorter, with a simple example.', 'Make it less confident.',
-                                     'Can you explain that more simply?', 'Bitte kürzer!'])
+                                     'Can you explain that more simply?', 'Bitte kürzer!',
+                                     'Can you give me a simple example?',
+                                     'Now make that explanation two sentences in German.',
+                                     'Could you show me a practical example?',
+                                     'Jetzt erklär mir das bitte einfacher.'])
 def test_followup_keeps_the_general_reply_not_the_previous_paper(message):
     assert general_request(message, previous_general=True)
     assert not general_request(message)
@@ -104,6 +108,17 @@ def test_no_cross_chat_memory_and_help_does_not_call_model(chat):
     assert not prompts
     app.reset()
     assert 'not discussed' in app.run_turn('Which papers have we discussed in this chat?', {})['answer']
+
+
+def test_recap_reads_this_chat_instead_of_searching_the_corpus(chat):
+    app, prompts, _ = chat
+    app.run_turn('Explain probability in general terms.', {})
+    result = app.run_turn('What have we discussed in this chat so far?', {})
+    assert result['task'] == 'chat_history'
+    assert 'Explain probability' in result['answer']
+    assert len(prompts) == 1
+    app.reset()
+    assert 'no earlier questions' in app.run_turn('What have we discussed in this chat so far?', {})['answer']
 
 
 def test_general_reply_keeps_configured_runner_context_but_bounds_prompt(chat, monkeypatch):
@@ -202,3 +217,77 @@ def test_show_named_paper_returns_identity_without_a_model_call(chat):
     assert result['source_scope'] == 'metadata'
     assert result['paper_id'] == 'A' and '10.1234/a' in result['answer']
     assert not prompts
+
+
+@pytest.mark.parametrize('question,expected', [
+    ('Give me just the DOI of that paper, please.', '10.1234/a'),
+    ('What is its DOI?', '10.1234/a'),
+    ('Back to the paper: give me just its DOI.', '10.1234/a'),
+    ('Bitte nur die DOI.', '10.1234/a'),
+    ('Show me the publication year.', '2024'),
+    ('Who were the authors?', 'Recorded author: Smith. The full author list is not recorded here.'),
+])
+def test_identity_questions_do_not_read_full_text_or_generate(chat, monkeypatch, question, expected):
+    from originrag.discovery.reading import metadata_request
+    if expected is None:
+        assert not metadata_request(question)
+        return
+    import time
+    app, prompts, papers = chat
+    app.save_discovery_turn(app.session_dir, 'Discuss this paper', dict(task='paper_discussion', paper_id='A',
+        sources=papers, answer='A finding.'), time.monotonic())
+    monkeypatch.setattr(app, 'discuss', lambda *a, **kw: pytest.fail('Metadata needs no model call'))
+    result = app.run_turn(question, {})
+    assert result['source_scope'] == 'metadata'
+    assert result['answer'] == expected
+    assert not prompts
+
+
+def test_identity_prefers_full_authors_and_does_not_invent_missing_metadata():
+    from originrag.discovery.reading import metadata_answer
+    paper = dict(author='Smith', authors='Smith, Lee', full_authors='A. Smith; B. Lee')
+    assert metadata_answer('Who were the authors?', [paper]) == 'A. Smith; B. Lee'
+    assert metadata_answer('Just the DOI.', [paper]) == 'DOI not recorded.'
+
+
+def test_standalone_rewriting_does_not_inherit_unrelated_chat_details(chat):
+    app, prompts, _ = chat
+    app.run_turn('Explain experiments in general terms.', {})
+    question = 'Please rewrite this sentence: We measured expression but did not establish causation.'
+    app.run_turn(question, {})
+    assert prompts[-1]['question'] == question
+    assert prompts[-1]['conversation'] == []
+
+
+def test_language_request_is_explicit_in_general_and_abstract_prompts():
+    from originrag.discovery.reading import reading_prompt
+    q = 'Please explain that in German in two sentences.'
+    general, _ = general_prompt(q, [], 4096, 600)
+    abstract, _ = reading_prompt(q, [{'title': 'A study', 'abstract': 'A result.'}], [], 4096, 600)
+    for prompt in (general, abstract):
+        assert 'Write the entire reply in German' in json.loads(prompt.split('\n', 1)[1])['response_language']
+
+
+@pytest.mark.parametrize('question', [
+    'In general, explain necessity versus sufficiency using an everyday example. Do not search papers.',
+    "Explain selection bias. Don't search the web.",
+    'Erkläre mir Zufall. Suche bitte nicht im Web.',
+])
+def test_negated_search_is_not_a_request_for_retrieval(question):
+    assert general_request(question)
+
+
+@pytest.mark.parametrize('question', [
+    'Do not search the web. What did this paper measure?',
+    'Do not search the web. What did they measure?',
+    'Do not search the web. Summarize their methods.',
+])
+def test_search_prohibition_does_not_erase_existing_paper_focus(question):
+    assert not general_request(question, previous_paper=True)
+
+
+def test_rewriting_the_authors_claim_keeps_the_article_as_evidence():
+    question = 'Can I write this: They proved no effect. If not, rewrite it conservatively.'
+    assert not general_request(question, previous_paper=True)
+    assert general_request(question, previous_paper=False)
+    assert general_request('New topic: Please rewrite this sentence: They arrived late.', previous_paper=True)

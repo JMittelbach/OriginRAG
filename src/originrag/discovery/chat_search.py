@@ -73,16 +73,16 @@ def _literal_request(message: str, prior: dict | None = None) -> WebSearch | Non
     divider = re.search(rf"\b(?:about|covering|zu|über|ueber|on(?!\s+(?:the\s+)?{_WEB}(?:\s+for\b|\s*$)))\s+", text, re.I)
     scope = controls(text[:divider.start()]) if divider else command
     original_scope = text[:divider.start()] if divider else text
-    suffix = re.search(rf"\b(?:in|on|from|im|aus|auf)\s+(?:(?:my|our|the|meiner|unserer|der|dem)\s+)?(?:{_WEB}|{_LOCAL})\b[^.!?]*$", text, re.I)
+    suffix = re.search(rf"\b(?:(?:not|nicht)\s+)?(?:in|on|from|im|aus|auf)\s+(?:(?:my|our|the|meiner|unserer|der|dem)\s+)?(?:{_WEB}|{_LOCAL})\b[^.!?]*$", text, re.I)
     if suffix and divider and suffix.start() > divider.end():
         scope += " " + suffix[0]
         original_scope += " " + suffix[0]
     local = bool(re.search(rf"\b{_LOCAL}\b", scope, re.I))
-    outside = bool(re.search(rf"\b(?:outside|außerhalb|ausserhalb)\b.{{0,25}}\b{_LOCAL}\b", scope, re.I))
+    outside = bool(re.search(rf"\b(?:outside|außerhalb|ausserhalb|(?:not|nicht) (?:in|from|aus))\b.{{0,25}}\b{_LOCAL}\b", scope, re.I))
     web = outside or bool(re.search(
         r"\b(?:internet|crossref|pubmed)\b|\bwebscrap\w*\b|\bweb[ -]scrape\b"
         r"|\b(?:the|im|das|on|in|search|suche?)\s+web\b|^web$"
-        r"|\bonline(?=\s*(?:$|for\b|nach\b|papers?\b|articles?\b|preprints?\b|sind\b|finden\b|available\b))", original_scope + "\n" + scope, re.I))
+        r"|\bonline(?=\s*(?:$|[,;]|not\b|nicht\b|for\b|nach\b|papers?\b|articles?\b|preprints?\b|sind\b|finden\b|available\b))", original_scope + "\n" + scope, re.I))
     negative = bool(re.search(
         rf"\b(?:no|not|never|don't|dont|do not|without|excluding|except|nicht|kein\w*|ohne)\b[^.!?;]{{0,40}}\b{_WEB}\b", scope, re.I))
     if negative or (local and not web):

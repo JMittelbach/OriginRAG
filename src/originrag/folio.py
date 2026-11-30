@@ -268,6 +268,12 @@ def validate_content(content):
                 clean['textAlign'] = attrs['textAlign']
             if attrs.get('indent') is not None:
                 clean['indent'] = _integer(attrs['indent'], 0, 8, 'paragraph indent')
+            for key in ('indentLeft', 'indentRight', 'firstLineIndent'):
+                if attrs.get(key) is not None:
+                    indent_value = attrs[key]
+                    if type(indent_value) not in {int, float} or not -288 <= indent_value <= 288:
+                        raise ValueError('Paragraph indents must be between -288 and 288 pt.')
+                    clean[key] = round(indent_value, 2)
             if attrs.get('lineHeight') is not None:
                 spacing = str(attrs['lineHeight'])
                 if not re.fullmatch(r'[123](?:\.\d{1,2})?', spacing) or not 1 <= float(spacing) <= 3:
@@ -531,8 +537,13 @@ def document_html(document):
                     styles.append(f'{css}:{attrs[key]}pt')
             if 'textAlign' in attrs:
                 styles.append('text-align:' + attrs['textAlign'])
-            if attrs.get('indent'):
+            if attrs.get('indentLeft') is not None:
+                styles.append(f'margin-left:{attrs["indentLeft"]}pt')
+            elif attrs.get('indent'):
                 styles.append(f'margin-left:{attrs["indent"] * 0.5}in')
+            for key, css in [('indentRight', 'margin-right'), ('firstLineIndent', 'text-indent')]:
+                if attrs.get(key) is not None:
+                    styles.append(f'{css}:{attrs[key]}pt')
             if 'lineHeight' in attrs:
                 styles.append('line-height:' + attrs['lineHeight'])
         if kind in {'tableCell', 'tableHeader'}:

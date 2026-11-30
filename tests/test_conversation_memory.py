@@ -68,6 +68,47 @@ def test_return_respects_original_previous_and_latest_paper(question, expected):
     assert returning_paper_id(question, []) is None
 
 
+@pytest.mark.parametrize('question,expected', [
+    ('Back to the first sensor paper, not the climate paper: what did they measure?', 'A'),
+    ('Back to the second paper.', 'B'),
+    ('Back to the sensor paper.', 'A'),
+    ('Back to the sensor paper and summarize it.', 'A'),
+    ('Back to the sensor paper and please explain its methods.', 'A'),
+    ('Zurück zum Sensor Paper: welche Grenzen gab es?', 'A'),
+    ('Back to the third paper.', None),
+    ('Back to the unrelated paper.', None),
+    ("Don't go back to the sensor paper.", None),
+    ("Don't take me back to the original paper.", None),
+    ('Back to the first climate paper, not the sensor paper: what did they measure?', None),
+    ('Back to the sensor paper or the climate paper.', None),
+    ('Back to the sensor paper and the climate paper.', None),
+    ('Okay. Back to the sensor paper or the climate paper.', None),
+    ('Back to the original climate paper, not the sensor paper.', None),
+    ('Back to the first paper, not the sensor paper.', None),
+])
+def test_named_return_only_uses_papers_visited_in_this_conversation(question, expected):
+    turns = [{'task': 'paper_discussion', 'paper_id': key, 'user': q} for key, q in
+             [('A', 'Find the sensor paper'), ('B', 'Find the climate paper'), ('A', 'Its DOI')]]
+    catalogue = [{'paper_id': 'A', 'title': 'Sensor performance'},
+                 {'paper_id': 'B', 'title': 'Climate change'},
+                 {'paper_id': 'C', 'title': 'Unrelated topic'}]
+    assert returning_paper_id(question, turns, catalogue) == expected
+
+
+def test_named_return_does_not_guess_between_two_visited_papers():
+    turns = [{'task': 'paper_discussion', 'paper_id': key, 'user': 'Find sensor paper'} for key in ('A', 'B')]
+    assert returning_paper_id('Back to the sensor paper', turns) is None
+
+
+@pytest.mark.parametrize('question', [
+    'Please explain the main limitation in plain English, one sentence.',
+    'Describe the methods briefly.',
+    'Summarize what they measured in three sentences.',
+])
+def test_plain_language_detail_requests_retain_paper_focus(question):
+    assert refers_to_paper(question)
+
+
 def test_memory_can_retain_a_relevant_sentence_after_a_long_preamble():
     text = "An unrelated introductory sentence. " * 40 + "The control group was not randomized."
     excerpt = relevant_excerpt(text, {"control", "randomized"}, 160)
@@ -94,6 +135,48 @@ def test_disk_reads_bounded_and_no_other_paper_history():
     chosen, total = history_turns(turns, "A", "Was that measurement blinded?")
     assert total == 500 and len(chosen) == 32
     assert turns[50] in chosen and chosen[-1] == turns[499] and turns[-1] not in chosen
+
+
+def test_cross_paper_identity_keeps_order_without_importing_generated_claims():
+    from originrag.analysis.conversation_memory import paper_identity_context
+    turns = [dict(task='paper_discussion', paper_id=pid, user=f'Find the {label} paper',
+                  answer='Invented previous measurement') for pid, label in [('A', 'sensor'), ('B', 'climate'), ('A', 'sensor')]]
+    turns.append(dict(task='sources', paper_id='C', user='Unopened paper'))
+    catalogue = [dict(paper_id=pid, title=label) for pid, label in [('A', 'Sensor study'), ('B', 'Climate study'), ('C', 'Other')]]
+    identities = paper_identity_context(turns, catalogue)
+    assert [p['paper_id'] for p in identities] == ['A', 'B']
+    assert [p['order_first_discussed'] for p in identities] == [1, 2]
+    assert identities[0]['reader_request'] == 'Find the sensor paper'
+    assert 'Invented' not in json.dumps(identities)
+    info = {}
+    prompt, _ = discussion_prompt('Is this the same instrument as in the first paper?', 'Climate study', [], [],
+                                  4096, 400, pages=[dict(page=1, text='A different instrument was used.')],
+                                  conversation_papers=identities, context_info=info)
+    payload = json.loads(prompt.split('\n', 1)[1])
+    assert payload['papers_previously_discussed'] == identities
+    assert 'not a verified scientific claim' in payload['paper_reference_instruction']
+    assert info['prompt_tokens_estimated'] + 400 + 128 <= 4096
+
+
+def test_cross_paper_identities_are_bounded_without_renumbering_history():
+    from originrag.analysis.conversation_memory import paper_identity_context
+    turns = [dict(task='paper_discussion', paper_id=str(i), user='x' * 1000) for i in range(20)]
+    catalogue = [dict(paper_id=str(i), title='Title ' * 200) for i in range(20)]
+    identities = paper_identity_context(turns, catalogue, limit=4)
+    assert [p['order_first_discussed'] for p in identities] == [1, 2, 19, 20]
+    assert all(len(p['reader_request']) <= 240 and len(p['title']) <= 300 for p in identities)
+    assert not paper_identity_context(turns, catalogue, limit=0)
+
+
+def test_missing_catalogue_item_and_revisits_do_not_change_historical_identity():
+    from originrag.analysis.conversation_memory import paper_identity_context
+    turns = [dict(task='paper_discussion', paper_id=pid, user='Read it') for pid in ('A', 'B', 'A', 'C')]
+    catalogue = [dict(paper_id=pid, title=pid + ' study') for pid in ('A', 'B', 'C')]
+    identities = paper_identity_context(turns, catalogue)
+    assert [(p['paper_id'], p['order_first_discussed'], p['last_discussed_visit']) for p in identities] == [
+        ('A', 1, 3), ('B', 2, 2), ('C', 3, 4)]
+    missing = paper_identity_context(turns, catalogue[1:])
+    assert [(p['paper_id'], p['order_first_discussed']) for p in missing] == [('B', 2), ('C', 3)]
 
 
 def test_context_accounting_and_duplicate_passages():
@@ -131,8 +214,11 @@ def test_paper_discussion_language_follows_current_request_not_old_answer(questi
                                   4096, 400, pages=[{"page": 1, "text": "We evaluated 36 sensors indoors."}])
     payload = json.loads(prompt.split("\n", 1)[1])
     assert payload["question"] == question
-    assert "English unless this question explicitly requests another language" in payload["response_language"]
-    assert "do not inherit a previous answer's language" in payload["response_language"]
+    if 'auf Deutsch' in question:
+        assert 'Write the entire reply in German' in payload['response_language']
+    else:
+        assert "English unless this question explicitly requests another language" in payload["response_language"]
+        assert "do not inherit a previous answer's language" in payload["response_language"]
 
 
 def test_excerpts_report_only_pages_actually_supplied_to_model():
@@ -152,7 +238,8 @@ def test_saved_chat_reopens_and_returns_to_paper_after_library_lookup(tmp_path, 
     chunks = tmp_path / "chunks"
     chunks.mkdir()
     for key in ("A", "B"):
-        (chunks / (key + ".jsonl")).write_text(json.dumps({"paper_id": key, "text": "No randomized control group was used."}))
+        (chunks / (key + ".jsonl")).write_text(json.dumps({"paper_id": key, "text":
+            "No randomized control group was used." if key == 'A' else 'Light measurements from a separate study.'}))
     monkeypatch.setattr(web, "manager_for", lambda root: SimpleNamespace(session=lambda: nullcontext(None)))
     monkeypatch.setattr(web.ask_corpus, "effective_model_context", lambda *a, **k: 4096)
     prompts = []
@@ -178,7 +265,9 @@ def test_saved_chat_reopens_and_returns_to_paper_after_library_lookup(tmp_path, 
     assert not prompts[-1]["conversation"]
     assert reloaded.run_turn("Back to the original paper: what were the limitations?", {})["paper_id"] == "A"
     assert len(prompts[-1]["conversation"]) == 3
-    assert "Observing light" not in json.dumps(prompts[-1])
+    assert "Observing light" not in json.dumps(prompts[-1]['conversation'])
+    assert 'Light measurements from a separate study.' not in json.dumps(prompts[-1])
+    assert [p['paper_id'] for p in prompts[-1]['papers_previously_discussed']] == ['A', 'B']
     assert reloaded.run_turn("Thanks!", {})["task"] == "conversation"
     assert reloaded.run_turn("Was humidity measured directly?", {})["paper_id"] == "A"
     assert len(prompts[-1]["conversation"]) == 4

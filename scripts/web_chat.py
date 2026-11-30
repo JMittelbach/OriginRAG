@@ -301,8 +301,8 @@ class WebChatApp:
             from originrag.paper_discussion import mentioned_papers, refers_to_paper, unresolved_report_reference, wants_corpus
             from originrag.retrieval.paper_lookup import citation_candidates, citation_lookup, excludes_venue
             from originrag.retrieval.quick_list import more_list_request, named_catalogue_request, paper_list_request
-            from originrag.analysis.conversation_memory import follows_paper_topic, history_turns, returning_paper_id
-            from originrag.analysis.chat_commands import acknowledgement, discussion_number, list_recency, starts_new_topic
+            from originrag.analysis.conversation_memory import follows_paper_topic, history_turns, returning_paper_id, returning_to_paper
+            from originrag.analysis.chat_commands import acknowledgement, discussion_number, named_reading_choice, paper_choice_only, list_recency, locate_paper_request, starts_new_topic
 
             attachment = settings_update.get("_discussion_id")
             courtesy = acknowledgement(clean_message) if settings.task == "auto" else None
@@ -317,14 +317,43 @@ class WebChatApp:
             list_lookup = False
             selection_missing = False
             broad = wants_corpus(clean_message) or paper_list_request(clean_message) or more_list_request(clean_message)
+            multiple = wants_corpus(clean_message, include_location=False) or paper_list_request(clean_message) or more_list_request(clean_message)
+            returning = returning_to_paper(clean_message)
             named = named_catalogue_request(clean_message)
-            if settings.task == "auto" and not courtesy and (lookup or not broad) and not presence_language(clean_message) and not (named and named[2]):
+            if settings.task == 'auto' and not attachment:
+                from originrag.analysis.paper_comparison import comparison_scope
+                previous = saved_turn_result(saved_turns[-1], target_session) if saved_turns else {}
+                compared = comparison_scope(clean_message, saved_turns, previous)
+                if compared is not None:
+                    if not compared:
+                        papers = REPO_ROOT / settings.papers
+                        catalogue = library_catalog(str(papers.with_name('paper_registry.tsv')), str(papers),
+                            chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
+                        visited = list(dict.fromkeys(t.get('paper_id') for t in saved_turns
+                            if t.get('task') == 'paper_discussion' and t.get('paper_id')))
+                        by_id = {p['paper_id']: p for p in catalogue}
+                        choices = [by_id[pid] for pid in visited[-8:] if pid in by_id]
+                        return self.save_discovery_turn(target_session, clean_message, dict(
+                            task='library_status', sources=choices, comparison_choices=choices,
+                            pending_comparison_question=previous.get('pending_comparison_question') or clean_message,
+                            answer='Which two papers should I compare? Name their titles, or open each paper '
+                            'and ask me to compare the last two.' + ('\n\n' + '\n'.join(
+                                f"{i}. {p['title']}" for i, p in enumerate(choices, 1)) if choices else '')), started_at)
+                    return self.compare_papers(target_session, clean_message, settings, compared,
+                                               saved_turns, progress_callback, started_at,
+                                               clarified=previous.get('pending_comparison_question'))
+            if settings.task == "auto" and not courtesy and (lookup or not multiple) and not presence_language(clean_message) and not (named and named[2]):
                 papers = REPO_ROOT / settings.papers
                 catalogue = library_catalog(str(papers.with_name("paper_registry.tsv")), str(papers),
                                             chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
                 matches = (citation_candidates(lookup, (p for p in catalogue if not settings.category or
                                                         p.get("category") == settings.category)) if lookup
                            else mentioned_papers(clean_message, catalogue))
+                if returning and not attachment:
+                    recent = returning_paper_id(clean_message, saved_turns, catalogue)
+                    matches = [row for row in catalogue if row['paper_id'] == recent]
+                    selection_missing = not matches
+                    summary_selection = question_number = recency = None
                 if summary_selection and not attachment and not matches and saved_turns:
                     prior = saved_turn_result(saved_turns[-1], target_session)
                     if not summary_selection.correction or prior.get("reading_choices"):
@@ -356,20 +385,28 @@ class WebChatApp:
                     last_result = saved_turn_result(saved_turns[-1], target_session)
                     if not lookup and last_result.get("pending_paper_question"):
                         choices = last_result.get("sources") or []
+                        named_choice = named_reading_choice(clean_message, choices) if not matches else None
+                        if named_choice:
+                            if named_choice[0]:
+                                matches = [named_choice[0]]
+                            else:
+                                selection_missing = True
+                                reading_choices = choices
+                                clarified = last_result['pending_paper_question']
                         ordinal = reading_selection("Summarize " + clean_message) or reading_selection("Fass " + clean_message + " zusammen")
-                        if not matches and ordinal and 1 <= ordinal.number <= len(choices):
+                        if not matches and not named_choice and ordinal and 1 <= ordinal.number <= len(choices):
                             matches = [choices[ordinal.number - 1]]
-                        if len(matches) == 1 and any(row["paper_id"] == matches[0]["paper_id"] for row in choices):
+                        if len(matches) == 1 and (paper_choice_only(clean_message, matches[0]) or (named_choice and not named_choice[1])) and any(row["paper_id"] == matches[0]["paper_id"] for row in choices):
                             clarified = last_result["pending_paper_question"]
                             lookup = citation_lookup(clarified)
                             list_lookup = bool(list_recency(clarified))
                 if not lookup and not list_lookup and len(matches) == 1 and matches[0].get("searchable"):
                     paper_id = matches[0]["paper_id"]
                 elif (not lookup and not list_lookup and not selection_missing and not matches
-                      and not excludes_venue(clean_message) and not starts_new_topic(clean_message)):
+                      and not broad and not excludes_venue(clean_message) and not starts_new_topic(clean_message)):
                     paper_id = attachment
                     if not paper_id:
-                        recent = returning_paper_id(clean_message, saved_turns)
+                        recent = returning_paper_id(clean_message, saved_turns, catalogue)
                         paper_id = next((p["paper_id"] for p in catalogue
                                          if p["paper_id"] == recent and p.get("searchable")), None)
                     last = saved_turns[-1] if saved_turns else {}
@@ -399,14 +436,15 @@ class WebChatApp:
                                 by_id = {row["paper_id"]: row for row in catalogue}
                                 matches = [by_id[row["paper_id"]] for row in sources if row.get("paper_id") in by_id]
             if paper_id:
-                from originrag.discovery.reading import metadata_request, linked_titles
+                from originrag.discovery.reading import metadata_request, metadata_answer
                 from originrag.retrieval.paper_lookup import exact_title_request
                 paper = next((p for p in catalogue if p['paper_id'] == paper_id), None)
-                if paper and (metadata_request(clean_message) or exact_title_request(clean_message, paper.get('title', ''))):
+                locator = paper and (locate_paper_request(clean_message, paper.get('title', ''),
+                    (paper.get('author'), paper.get('journal'), paper.get('year'))) or exact_title_request(clean_message, paper.get('title', '')))
+                if paper and not clarified and (metadata_request(clean_message) or locator):
                     prior = saved_turn_result(saved_turns[-1], target_session) if saved_turns else {}
                     choices = reading_choices or (prior.get('reading_choices') if prior.get('paper_id') == paper_id else None)
-                    answer = (linked_titles([paper]) + '\n\nDOI: ' + paper['doi'] if paper.get('doi') else
-                              paper['title'] + '\n\nNo DOI is recorded in the library metadata.')
+                    answer = metadata_answer('title, journal, year and DOI' if locator and not metadata_request(clean_message) else clean_message, [paper])
                     result = self.save_discovery_turn(target_session, clean_message, dict(
                         task='paper_discussion', paper_id=paper_id, answer=answer, sources=[paper], source_scope='metadata',
                         **({'reading_choices': choices} if choices else {})), started_at)
@@ -479,6 +517,15 @@ class WebChatApp:
             if selection_missing:
                 direct = {"resolved_task": "library_status", "answer":
                           "Which paper do you mean? Choose a paper from the last list, or give me its title or DOI."}
+                if returning or reading_choices:
+                    visited = list(dict.fromkeys(t.get('paper_id') for t in saved_turns
+                                                  if t.get('task') == 'paper_discussion' and t.get('paper_id')))
+                    by_id = {p['paper_id']: p for p in catalogue}
+                    options = reading_choices or [by_id[pid] for pid in visited[-8:] if pid in by_id]
+                    if options:
+                        direct.update(sources=options, pending_paper_question=clarified or clean_message,
+                            answer='Which paper do you mean?\n\n' + '\n'.join(
+                                f"{i}. {p['title']}" for i, p in enumerate(options, 1)))
             elif len(matches) > 1:
                 options = matches[:8]
                 direct = {"resolved_task": "library_status", "sources": options, "pending_paper_question": clarified or clean_message, "answer":
@@ -645,8 +692,18 @@ class WebChatApp:
             return public_result
 
     def dialogue_turn(self, session, message, settings, turns, progress, started):
-        from originrag.analysis.dialogue import help_request, discussed_papers_request, general_request, general_prompt
+        from originrag.analysis.dialogue import (help_request, discussed_papers_request, general_request,
+                                                general_prompt, conversation_recap_request, standalone_writing_request)
         from originrag.analysis.chat_commands import starts_new_topic
+        if conversation_recap_request(message):
+            recent = [t for t in turns if t.get('task') != 'chat_history'][-8:]
+            topics = list(dict.fromkeys(t.get('user', '').strip() for t in recent if t.get('user')))
+            def literal(text):
+                return re.sub(r'([\\`*_\[\]<>])', r'\\\1', text)
+            answer = ('Your recent questions in this chat:\n\n' + '\n'.join('- ' + literal(q) for q in topics)
+                      if topics else 'This chat has no earlier questions yet.')
+            return self.save_discovery_turn(session, message, dict(task='chat_history', answer=answer,
+                sources=[], source_scope='chat_history'), started)
         if help_request(message):
             return self.save_discovery_turn(session, message, dict(task='general_chat', sources=[],
                 source_scope='help', answer='Ask about your papers, choose one to read together, or ask me to find papers online. '
@@ -681,12 +738,13 @@ class WebChatApp:
             return self.save_discovery_turn(session, message, dict(task='chat_history', answer=answer,
                 sources=selected, source_scope='chat_history'), started)
         previous_general = bool(turns and turns[-1].get('task') == 'general_chat')
-        if not general_request(message, previous_general=previous_general):
+        previous_paper = bool(turns and turns[-1].get('task') == 'paper_discussion')
+        if not general_request(message, previous_general=previous_general, previous_paper=previous_paper):
             return None
         history = []
         history_available = 0
         prompt_message = message
-        if previous_general and not starts_new_topic(message):
+        if previous_general and not starts_new_topic(message) and not standalone_writing_request(message):
             for turn in reversed(turns):
                 if turn.get('task') != 'general_chat':
                     break
@@ -738,6 +796,18 @@ class WebChatApp:
         prior = saved_turn_result(turns[-1], session) if turns else {}
         if acknowledgement(message):
             return None
+        from originrag.retrieval.quick_list import more_list_request
+        more = more_list_request(message)
+        if more and prior.get('local_search_plan') and prior.get('local_search_scope') == list_scope(settings):
+            plan = {**prior['local_search_plan']}
+            if more[1]:
+                plan['limit'] = more[1]
+            papers = REPO_ROOT / settings.papers
+            catalogue = library_catalog(str(papers.with_name('paper_registry.tsv')), str(papers),
+                                        chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
+            result = library_list_from_web_search(plan, catalogue, settings,
+                seen_ids=set(prior.get('local_seen_ids') or []))
+            return self.save_discovery_turn(session, message, dict(result, task='sources'), started)
         items = prior.get("external_papers") or []
         selection = reading_selection(message)
         number = selection.number if selection else discussion_number(message)
@@ -794,11 +864,10 @@ class WebChatApp:
             if pending.get("query") and (library_continuation(message) or re.fullmatch(
                 r"(?:now |instead |jetzt |lieber )?(?:in |im |in der )?(?:my |the |meine |der )?(?:library|corpus|bibliothek|korpus)(?: instead| please| bitte)?[.!?]*", message, re.I
             )):
-                from originrag.retrieval.quick_list import PaperList
                 papers = REPO_ROOT / settings.papers
                 catalogue = library_catalog(str(papers.with_name("paper_registry.tsv")), str(papers),
                                             chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
-                result = quick_paper_list(PaperList(pending["query"], pending.get("limit", 8), "en"), catalogue, settings)
+                result = library_list_from_web_search(pending, catalogue, settings)
                 result["task"] = "sources"
                 return self.save_discovery_turn(session, message, result, started)
             return None
@@ -811,7 +880,10 @@ class WebChatApp:
             from originrag.analysis.chat_commands import without_conversational_decline
             correction = bool(number and re.match(r'(?:actually[, ]+)?i (?:only )?meant\b',
                 controls(without_conversational_decline(message)))) or bool(selection and selection.correction)
-            clarified = turns[-1].get('user') if correction and turns else None
+            new_instruction = re.search(
+                r'\b(?:summari[sz]e|explain|describe|compare|what|how|why|'
+                r'zusammenfass\w*|erklär\w*|erklaer\w*|beschreib\w*|vergleich\w*|was|wie|warum)\b', controls(message))
+            clarified = turns[-1].get('user') if correction and turns and not new_instruction else None
             local = known.get(normalize_doi(chosen[0]["doi"])) if len(chosen) == 1 else None
             from originrag.discovery.reading import metadata_request
             if local and local.get("searchable") and not metadata_request(clarified or message):
@@ -918,7 +990,7 @@ class WebChatApp:
         return self.save_discovery_turn(session, message, result, started)
 
     def discuss_external(self, session, message, settings, items, prior, turns, progress, started, *, clarified=None):
-        from originrag.discovery.reading import CONTEXT_KEYS, linked_titles, metadata_request, reading_prompt
+        from originrag.discovery.reading import CONTEXT_KEYS, linked_titles, metadata_request, metadata_answer, reading_prompt
         selected = {p['doi'] for p in items}
         result = {key: prior[key] for key in CONTEXT_KEYS if key in prior}
         result.update(task='web_discovery', show_external_cards=False, sources=[],
@@ -926,7 +998,7 @@ class WebChatApp:
         question = f'{clarified}\nThe reader corrected the selection: {message}' if clarified else message
         if metadata_request(question):
             result['source_scope'] = 'metadata'
-            answer = linked_titles(items) + '\n\n' + '\n'.join(f"DOI: {p['doi']}" for p in items)
+            answer = metadata_answer(question, items)
         elif not any(p.get('abstract') for p in items):
             answer = linked_titles(items) + '\n\nNo abstract or full text is available here. Open the publication or add its PDF to discuss the findings.'
         else:
@@ -988,9 +1060,59 @@ class WebChatApp:
             if path.exists() and json.loads(path.read_text()) == snapshot:
                 write_json_atomically(path, {}, mode=0o600)
 
+    def compare_papers(self, session, question, settings, paper_ids, turns, progress, started, *, clarified=None):
+        from originrag.analysis.paper_comparison import comparison_prompt, link_comparison_citations
+        from originrag.paper_discussion import extracted_pages, pdf_text_pages
+        from originrag.summaries.reading_card import load_paper
+        readings = []
+        if progress:
+            progress('Reading the two selected papers')
+        with manager_for(REPO_ROOT).session() as runtime:
+            model = (runtime or {}).get('model') or settings.answer_model
+            window = ask_corpus.effective_model_context(settings, model=model)
+            reserve = min(ask_corpus.answer_num_predict(None), max(192, window // 4))
+            for paper_id in paper_ids:
+                paper, chunks = load_paper(paper_id, REPO_ROOT / settings.papers, REPO_ROOT / settings.chunks_dir)
+                if paper.get('paper_id') != paper_id:
+                    raise ValueError('A selected paper is no longer available. Choose the two papers again.')
+                path = (REPO_ROOT / settings.chunks_dir).parent / 'extracted_text' / f'{paper_id}.json'
+                pages = extracted_pages(path, paper_id, window)
+                if not pages and paper.get('local_pdf_relpath'):
+                    try:
+                        try:
+                            bib = get_bib_dir()
+                        except OriginRAGConfigError:
+                            bib = REPO_ROOT / 'bib'
+                        with open_registered_pdf(paper_id, metadata_files=[REPO_ROOT / settings.papers],
+                                bib_roots=[bib, REPO_ROOT / 'bib']) as handle:
+                            pages = pdf_text_pages(handle, min(2_000_000, 12 * window))
+                    except (OSError, ValueError):
+                        pass
+                readings.append(dict(paper, chunks=chunks, pages=pages))
+            history = []
+            for turn in turns[-12:]:
+                if turn.get('task') != 'paper_discussion' or turn.get('paper_id') not in paper_ids:
+                    continue
+                previous = saved_turn_result(turn, session)
+                history.append((turn['user'], previous.get('answer', '')))
+            info = {}
+            prompt_question = f'{clarified}\nThe reader selected: {question}' if clarified else question
+            prompt, compacted, records = comparison_prompt(prompt_question, readings, history, window, reserve, info)
+            if progress:
+                progress('Comparing the selected papers')
+            reply = ask_corpus.generate_answer_with_backend(prompt, backend=settings.backend, model=model,
+                num_ctx=window, num_predict=reserve, timeout=180).llm_result
+            if reply.error or not (reply.answer or '').strip():
+                raise ValueError('The model did not finish the comparison. Please retry; your chat is saved.')
+            answer = link_comparison_citations(reply.answer.strip(), records)
+        result = dict(task='paper_discussion', paper_id=paper_ids[-1], comparison_paper_ids=paper_ids,
+            answer=answer, answer_state='answered', source_pages=[], context_info=info,
+            history_compacted=compacted, sources=[{k: r.get(k, '') for k in ('paper_id', 'title', 'doi')} for r in readings])
+        return self.save_discovery_turn(session, question, result, started)
+
     def discuss(self, session, question, settings, paper_id, turns, progress, started, *, clarified=None, reading_choices=None, web_context=None):
         from originrag.paper_discussion import bibliography, discussion_prompt, reference_request
-        from originrag.analysis.conversation_memory import history_turns
+        from originrag.analysis.conversation_memory import history_turns, paper_identity_context
         from originrag.summaries.reading_card import load_paper
 
         paper, chunks = load_paper(paper_id, REPO_ROOT / settings.papers, REPO_ROOT / settings.chunks_dir)
@@ -1031,6 +1153,10 @@ class WebChatApp:
                     compacted = True
                     continue
                 history.append((turn["user"], previous.get("answer", "")))
+            catalogue = library_catalog(str((REPO_ROOT / settings.papers).with_name('paper_registry.tsv')),
+                                        str(REPO_ROOT / settings.papers),
+                                        chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
+            identities = paper_identity_context(turns, catalogue)
             with manager_for(REPO_ROOT).session() as runtime:
                 model = (runtime or {}).get("model") or settings.answer_model
                 window = ask_corpus.effective_model_context(settings, model=model)
@@ -1053,7 +1179,7 @@ class WebChatApp:
                 quotation_choices = []
                 prompt, shortened = discussion_prompt(prompt_question, paper["title"], chunks, history, window, reserve,
                                                       pages=pages, source_notes=source_notes, context_info=context_info,
-                                                      quotation_choices=quotation_choices)
+                                                      quotation_choices=quotation_choices, conversation_papers=identities)
                 compacted = compacted or shortened
                 context_info.update(history_turns_available=history_total, history_compacted=compacted)
                 if progress:
@@ -2369,6 +2495,45 @@ def resume_quick_list(more, saved_turns, settings, session_dir=None):
         if page["first"]:
             return request, seen
     return None, set()
+
+
+def library_list_from_web_search(plan, catalogue, settings, *, seen_ids=frozenset()):
+    """Carry topic alternatives, date and journal filters across a change of source."""
+    from itertools import zip_longest
+    from originrag.retrieval.quick_list import PaperList, publication_year
+    from originrag.retrieval.paper_lookup import venue_matches, catalogue_words
+
+    limit = max(1, min(20, int(plan.get('limit') or 8)))
+    since = int(plan['since']) if re.fullmatch(r'\d{4}', str(plan.get('since') or '')) else 0
+    newest = bool(plan.get('recent') or plan.get('order') == 'published')
+    if since:
+        catalogue = tuple(p for p in catalogue if publication_year(p) >= since)
+    if plan.get('journal_mode') == 'only' and plan.get('journal'):
+        catalogue = tuple(p for p in catalogue if venue_matches(catalogue_words(plan['journal']), p.get('journal', '')))
+    queries = [plan['query']]
+    if plan.get('topic_mode') == 'any' and len(plan.get('queries') or []) > 1:
+        queries = list(dict.fromkeys(plan['queries']))[:3]
+    results = [quick_paper_list(PaperList(q, limit, 'en', newest=newest, since=since), catalogue, settings,
+                               seen_ids=seen_ids)
+               for q in queries]
+    rows, seen = [], set()
+    for group in zip_longest(*(r['sources'] for r in results)):
+        for paper in group:
+            if paper and paper['paper_id'] not in seen:
+                seen.add(paper['paper_id'])
+                rows.append(paper)
+    rows = rows[:limit]
+    answer = (f"{len(rows)} papers from your library matching either topic:" if rows else
+              'No more matches in your library under these search terms and filters.' if seen_ids else
+              'No matches found in your library under these search terms and filters.')
+    answer += ''.join(f"\n- {p['title']}" + (f" ({p['year']})" if p.get('year') else '') for p in rows)
+    result = (results[0] if len(results) == 1 else
+              {'resolved_task': 'sources', 'quick_list': True, 'answer': answer, 'sources': rows})
+    result.update(local_search_queries=queries, local_search_scope=list_scope(settings),
+                  local_search_plan={k: plan[k] for k in ('query', 'queries', 'topic_mode', 'limit', 'since',
+                      'recent', 'order', 'journal', 'journal_mode') if k in plan},
+                  local_seen_ids=sorted(set(seen_ids) | {p['paper_id'] for p in result['sources']}))
+    return result
 
 
 def quick_paper_list(request, catalogue, settings, *, seen_ids=frozenset(), allow_typo_retry=True):
@@ -8486,10 +8651,20 @@ INDEX_HTML = r"""<!doctype html>
             const tags = ["p", "em", "strong", "s", "h1", "h2", "h3", "h4", "h5", "h6",
                           "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td"];
             const href = token.type === "link_open" && token.attrGet("href");
-            const link = href && /^https?:\/\//i.test(href);
+            let readerLink = false;
+            if (href && /^\/reader\?/.test(href)) {
+              const url = new URL(href, location.href);
+              const pid = url.searchParams.get('paper_id');
+              const page = url.searchParams.get('page');
+              const pages = result?.context_info?.source_pages_by_paper?.[pid];
+              readerLink = url.pathname === '/reader' && Array.from(url.searchParams).length === 2 &&
+                /^[1-9]\d*$/.test(page || '') && Array.isArray(pages) && pages.includes(Number(page));
+            }
+            const link = href && (/^https?:\/\//i.test(href) || readerLink);
             const el = document.createElement(link ? "a" : tags.includes(token.tag) ? token.tag : "span");
             if (link) {
               el.href = href; el.target = "_blank"; el.rel = "noopener noreferrer";
+              if (readerLink) el.className = 'paper-page-citation';
               if (token.attrGet("title")) el.title = token.attrGet("title");
             }
             if (token.tag === "ol" && token.attrGet("start")) el.start = Number(token.attrGet("start"));
@@ -8613,12 +8788,18 @@ INDEX_HTML = r"""<!doctype html>
         return box;
       }
       if (data.task === "paper_discussion") {
-        const link = document.createElement("a");
-        link.href = "/reader?paper_id=" + encodeURIComponent(data.paper_id);
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = "Open paper ↗";
-        box.append(link);
+        const compared = data.comparison_paper_ids;
+        for (const [index, pid] of (compared || [data.paper_id]).entries()) {
+          if (index) box.append(' · ');
+          const link = document.createElement("a");
+          link.href = "/reader?paper_id=" + encodeURIComponent(pid);
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = compared ? `Open P${index + 1} ↗` : "Open paper ↗";
+          link.title = data.sources?.find(p => p.paper_id === pid)?.title || '';
+          box.append(link);
+        }
+        if (data.context_info?.source_scope === 'comparison_excerpts') box.append(' · Selected passages from both papers');
         if (data.context_info?.source_scope === 'overview') box.append(' · Overview from selected passages');
         if (data.history_compacted) box.append(" · Earlier messages shortened for context; full chat saved");
         if (data.design_passages?.length) {

@@ -113,6 +113,8 @@ _REQUESTS = {
 
 def paper_list_request(message):
     text = " ".join(message.strip(" \r\n\t.?!").split())
+    text = re.sub(r',?\s+(?:(?:with )?(?:titles? and years?|years? and titles?) only|'
+                  r'only (?:titles? and years?|years? and titles?)|nur titel und jahre?)$', '', text, flags=re.I)
     # Correct the command prefix only. The topic is an untouched slice of the message.
     divider = re.search(r"\s(?:on|about|covering|zu[mr]?|über|ueber|sur|sobre)\s", text, re.I)
     if not divider:

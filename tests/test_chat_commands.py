@@ -148,3 +148,39 @@ def test_model_label_requires_agreement_with_requested_output(question,label,exp
 ])
 def test_named_reading_does_not_correct_the_title(q,target,lang):
     assert summary_request(q) == (target,lang)
+def test_numbered_metadata_and_qualified_summary_retain_selected_paper():
+    from originrag.analysis.chat_commands import discussion_number
+    from originrag.discovery.reading import metadata_request
+    assert discussion_number('Who wrote the second one, and what year was it published?') == 2
+    assert metadata_request('Who wrote the second one, and what year was it published?')
+    assert metadata_request('Who wrote the second one and what year?')
+    assert discussion_number('Summarize that second paper, but say if you only have its abstract.') == 2
+    assert metadata_request('Give me the DOI of this one.')
+
+
+def test_pure_bibliography_formatting_does_not_become_search_terms():
+    from originrag.retrieval.quick_list import paper_list_request
+    result = paper_list_request('Give me three papers in my library about sensor calibration, with titles and years only.')
+    assert result and result.limit == 3 and result.topic == 'sensor calibration'
+    assert paper_list_request('Give me three papers about sensors and summarize their results, with titles and years only.') is None
+
+
+@pytest.mark.parametrize('word', ['main', 'last', 'previous', 'primary', 'original', 'current'])
+def test_valid_conversational_qualifiers_are_not_misspelling_candidates(word):
+    from originrag.analysis.chat_commands import controls
+    assert word in controls(f'Show the {word} paper.').split()
+
+
+@pytest.mark.parametrize('question', ['Now open the paper with DOI 10.1234/example.',
+                                      'Please open this paper.', 'Bitte öffne das Paper.'])
+def test_opening_a_paper_needs_no_unsolicited_synthesis(question):
+    from originrag.analysis.chat_commands import locate_paper_request
+    assert locate_paper_request(question)
+
+
+def test_multi_field_metadata_does_not_swallow_an_additional_factual_question():
+    from originrag.discovery.reading import metadata_request
+    assert metadata_request('Please give me the original title, journal, authors and year.')
+    assert metadata_request('Give me its title and DOI again.')
+    assert not metadata_request('Give me its title and DOI and describe their results.')
+    assert not metadata_request('Give me the title and DOI, then one cautious sentence for a review.')

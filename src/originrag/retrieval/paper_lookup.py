@@ -82,6 +82,10 @@ def citation_lookup(text):
     words = re.sub(r' (?:please|bitte|geben|zeigen|finden|schicken)$', '', words)
     if re.search(r"\b(?:no|not|without|excluding|except|nicht|ohne|kein\w*|au(?:ss|ß)er)\b", words):
         return None
+    library_scope = (r"(?:(?:in|from|within) (?:my|our|the) (?:library|corpus|catalogue|catalog)|"
+                     r"(?:in|aus) (?:meiner|unserer|der) bibliothek|im (?:korpus|bestand))")
+    words = re.sub(rf"^{library_scope} ", "", words)
+    words = re.sub(rf" {library_scope}$", "", words)
     command = re.fullmatch(
         r"(?:(?:(?:can|could|would) you |kannst du )?(?:please |bitte )?"
         r"(?:show|find|give|zeige?|finde?|gib)(?: me| mir)? (?:bitte )?|"

@@ -6,6 +6,8 @@ from collections import Counter
 import unicodedata
 
 from originrag.analysis.context_budget import estimate_prompt_tokens as cost
+from originrag.analysis.chat_commands import response_followup
+from originrag.reply_language import conversation_language_instruction
 from originrag.analysis.conversation_memory import compact_history
 from originrag.analysis.reading_support import interpretation_passages
 from originrag.analysis.source_quotation import quotation_candidates, wants_quotation
@@ -13,14 +15,16 @@ from originrag.retrieval.paper_lookup import catalogue_words as _name, excludes_
 from originrag.retrieval.report_scope import extract_explicit_dois
 
 
-def wants_corpus(text):
+def wants_corpus(text, *, include_location=True):
+    location = bool(re.search(
+        r"\b(?:(?:in|search) (?:my|our|the|your) (?:corpus|library|literature)|"
+        r"im (?:korpus|bestand)|in (?:der|meiner|unserer) (?:bibliothek|literatur))\b", text, re.I))
     return bool(re.search(
         r"\b(?:other|more|similar|related|additional|newer|recent|independent|andere\w*|weiter\w*|ähnliche\w*|neuere\w*)\s+"
         r"(?:relevant\w*\s+)?(?:papers?|studies|articles?|groups?|teams?|studien|artikel|arbeiten|gruppen)\b"
-        r"|\b(?:across (?:papers|studies)|(?:in|search) (?:my|our|the|your) (?:corpus|library|literature)"
-        r"|im (?:korpus|bestand)|in (?:der|meiner|unserer) (?:bibliothek|literatur)|new topic|anderes thema)\b"
+        r"|\b(?:across (?:papers|studies)|new topic|anderes thema)\b"
         r"|\b(?:compare|contrast|vergleich\w*)\b.{0,160}\b(?:papers|studies|articles|literature|studien|literatur|with|mit)\b",
-        text, re.I))
+        text, re.I)) or (include_location and location)
 
 
 def mentioned_papers(text, catalogue):
@@ -51,7 +55,7 @@ def mentioned_papers(text, catalogue):
             exact.append(row)
         elif title and any(len(q.split()) >= 2 and f" {q} " in f" {title} " for q in quoted):
             partial.append(row)
-        elif (years and row.get("year") in years) or (not years and authors):
+        elif (years and str(row.get("year")) in years) or (not years and authors):
             author = _name(row.get("author") or "")
             if author and (f" {author} " in words if years else author in authors):
                 by_author.append(row)
@@ -81,9 +85,10 @@ def study_design_followup(text):
 
 def refers_to_paper(text):
     """A follow-up about the last paper, rather than a new standalone topic."""
-    return reference_request(text) or study_design_followup(text) or bool(re.search(
+    text = re.sub(r'^(?:now|then|okay|ok|jetzt|nun)[, ]+', '', text.strip(), flags=re.I)
+    return response_followup(text) or reference_request(text) or study_design_followup(text) or bool(re.search(
         r"^(?:(?:so|and|but|also|und|aber)[, ]+)?(?:does|would|could|can) (?:that|this|it) "
-        r"(?:mean|prove|show|imply|establish|explain|support)\b"
+        r"(?:mean|prove|show|imply|establish|explain|support|demonstrate|rule out)\b"
         r"|^(?:(?:so|and|but)[, ]+)?(?:can|could) we (?:conclude|infer|say)\b"
         r"|(?:^|[,:;]\s*)(?:(?:also|und|aber)[, ]+)?(?:was )?(?:heißt|heisst|bedeutet|beweist|zeigt|erklärt) (?:das|dies)\b"
         r"|^(?:(?:please|bitte) )?(?:why|why not|how so|warum|wieso|weiter|go on|continue|"
@@ -97,12 +102,17 @@ def refers_to_paper(text):
         r"\b(?:this|that|diese\w*|dafür|dafuer)\b"
         r"|"
         r"\b(?:this|that|the|dies\w*|das|dem|der|die) (?:paper|article|study|authors?|autor\w*|studie|artikel)\b"
-        r"|\b(?:this|that|dies\w*) (?:analysis|evaluation|comparison|experiment|figure|table|conclusion|claim|"
+        r"|\b(?:this|that|these|those|dies\w*) (?:analys(?:is|es)|evaluations?|comparisons?|experiments?|systems?|figures?|tables?|conclusions?|claims?|"
         r"auswertung|analyse|vergleich|befund|schlussfolgerung|abbildung|tabelle)\b"
-        r"|\b(?:did they|they (?:find|use|show)|their|its|haben sie|hatten sie|haben die|darin|daraus|damit|dabei|davon|deren)\b"
+        r"|\b(?:did they|(?:what|how|why|which) they|they (?:find|use|show)|their|its|haben sie|hatten sie|haben die|darin|daraus|damit|dabei|davon|deren)\b"
+        r"|^(?:(?:please|bitte) )?(?:explain|describe|summari[sz]e|erklär\w*|beschreib\w*) "
+        r"(?:the|its|die|das) (?:(?:main|key|major|wichtigste) )?(?:limitations?|findings?|results?|methods?|experimental evidence|"
+        r"einschränkungen|ergebnisse|methoden)\b(?!\s+(?:of|for|von|für|bei|in (?!plain|simple|English|German|French))\b)"
+        r"|\b(?:rewrite|rephrase)\b.{0,120}\b(?:they|their)\b"
+        r"|\b(?:they (?:proved|demonstrated|concluded|reported))\b"
         r"|\b(?:summari[sz]e (?:it|that)|fass\w* (?:es|das) .{0,15}zusammen|tell me more|what else|erzähl mehr)\b"
         r"|\b(?:was (?:waren|sind|war|ist)|welche\w* (?:waren|sind|war|ist)|what (?:were|are|was|is)|what's) (?:die |das |the )?"
-        r"(?:(?:main|key|major|wichtigst\w*|zentral\w*) )?(?:findings?|limitations?|results?|sample size|ergebnis(?:se)?|grenzen?|einschränkung(?:en)?|fazit)\b"
+        r"(?:(?:main|key|major|wichtigst\w*|zentral\w*) )?(?:findings?|limitations?|results?|comparisons?|cohort structure|sample size|ergebnis(?:se)?|grenzen?|einschränkung(?:en)?|fazit)\b"
         r"(?!\s+(?:of|for|in|von|für|bei)\b)"
         r"|\b(?:how (?:large|big) was the sample|how many (?:participants|patients) were (?:included|enrolled)"
         r"|wie groß war die stichprobe|wie viele (?:personen|patienten|teilnehmer) (?:waren|wurden))\b"
@@ -287,6 +297,7 @@ _DESIGN_CUES = tuple(re.compile(expr, re.I) for expr in (
 
 def _design_lines(passages, question):
     """Copy a few numbered, page-backed design sentences; never synthesize counts."""
+    from originrag.analysis.reading_support import source_sentences
     numbers = set(re.findall(r"\b\d+\b", question))
     candidates = []
     seen = set()
@@ -295,7 +306,7 @@ def _design_lines(passages, question):
         if not page:
             continue
         text = " ".join(part["text"].split())
-        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z])", text):
+        for sentence in source_sentences(text):
             if not 35 <= len(sentence) <= 570 or sentence in seen or not _GROUPS.search(sentence):
                 continue
             counts = set(re.findall(r"\b\d{1,6}\b", sentence))
@@ -305,16 +316,22 @@ def _design_lines(passages, question):
             if not cues:
                 continue
             seen.add(sentence)
+            explicit_sample_size = bool(re.search(r'\bn\s*=\s*\d+\b', sentence, re.I))
             score = (3 * bool(numbers & counts) + len(cues) + (len(counts) >= 2)
                      + 4 * bool(re.search(r"\(from \d+|\b(?:consist\w* of|compris\w*)\b", sentence, re.I))
                      + 3 * bool(re.search(r"\b(?:collected from|enrolled|recruited|included|case[- ]control study|"
                                           r"performed (?:unmatched|matched|paired)|of adequate|eligible)\b", sentence, re.I))
-                     - 4 * bool(re.search(r"\bp\s*[<=>]|box plot|significant|signiﬁcant", sentence, re.I)))
+                     + 4 * explicit_sample_size
+                     + 6 * bool(re.search(r'\b(?:performed|conducted) (?:unmatched|matched|paired|unpaired) '
+                                          r'comparisons?\b', sentence, re.I))
+                     - 4 * bool(re.search(r'\bbox plot\b', sentence, re.I))
+                     - 4 * (not explicit_sample_size and bool(re.search(
+                         r"\bp\s*[<=>]|significant|signiﬁcant", sentence, re.I))))
             candidates.append((score, page, sentence, cues))
     selected, covered, used_pages = [], set(), set()
-    while candidates and len(selected) < 6:
+    while candidates and len(selected) < 8:
         best = max(range(len(candidates)), key=lambda i: candidates[i][0]
-                   + len(candidates[i][3] - covered) + (candidates[i][1] not in used_pages))
+                   + 3 * len(candidates[i][3] - covered) + (candidates[i][1] not in used_pages))
         _, page, sentence, cues = candidates.pop(best)
         selected.append({"page": page, "text": sentence})
         covered.update(cues)
@@ -323,7 +340,9 @@ def _design_lines(passages, question):
 
 
 def discussion_prompt(question, title, chunks, history, window, reserve, *, pages=(), source_notes=None,
-                      context_info=None, quotation_choices=None):
+                      context_info=None, quotation_choices=None, conversation_papers=()):
+    from originrag.analysis.reading_support import editorial_passages
+    editorial = editorial_passages(pages)
     def cohort_word(word):
         return any(word == w or (word[:2] == w[:2] and sorted(word) == sorted(w))
                    for w in ("cohort", "cohorts", "kohorte", "kohorten", "kohortenstruktur"))
@@ -343,6 +362,9 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
         "An unsuccessful knockout attempt does not demonstrate lethality or essentiality; retain the authors' uncertainty. "
         "For questions about direct measurement versus inference, state what was actually measured first. "
         "Do not call an inferred quantity measured or treat a nonsignificant difference as proof of absence. "
+        "Keep significance attached to its own outcome and comparison. Report the corresponding p-value "
+        "when calling a difference significant; a significant subtype or ratio does not establish a significant "
+        "difference for the overall group or its components. Preserve trends as trends. "
         "A measurement not performed is NOT a negative measurement. An author's possible explanation stays a "
         "hypothesis: do not upgrade it to strong evidence, a proven mechanism or a demonstrated absence. "
         "When the article explicitly says a measurement was not performed, say that clearly if your answer "
@@ -361,10 +383,25 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
         "omitted detail is absent from the whole paper. No evidence status cards or boilerplate.\n")
     limit = window - reserve - 128
     quote_request = wants_quotation(question)
-    def render(memory, passages, anchors=(), interpretation=(), quotes=(), experimental=()):
-        request = {"question": question, "response_language":
-                   "English unless this question explicitly requests another language; "
-                   "do not inherit a previous answer's language."}
+    def render(memory, passages, anchors=(), interpretation=(), quotes=(), experimental=(), statistics=()):
+        request = {"question": question, "response_language": conversation_language_instruction(question)}
+        if len(conversation_papers) > 1:
+            request['papers_previously_discussed'] = conversation_papers
+            request['paper_reference_instruction'] = (
+                'Use order_first_discussed for first/second references and last_discussed_visit for '
+                'recent/previous-paper references. Missing order numbers mean an unavailable identity, '
+                'not permission to renumber these papers. '
+                'A reader_request is the reader\'s wording, not a verified scientific claim. '
+                'Only the currently supplied article excerpts are factual evidence. '
+                'Do not mistake the currently selected paper for a different earlier one. '
+                'If a comparison needs the other article\'s results, say those results are not in this '
+                'reading context rather than inventing them.')
+        if editorial:
+            request['source_roles'] = (
+                'This PDF also contains a separately headed editorial assessment. Do not attribute '
+                'the editorial verdict to the authors or treat it as an experimental result. '
+                'Use the authors\' abstract, methods and results for what they measured and concluded. '
+                'If asked about the assessment itself, explicitly identify its editorial role.')
         if quote_request:
             request["quotation_candidates"] = quotes
             request["quotation_response"] = (
@@ -384,10 +421,26 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
                 "For an overview, give a compact breakdown of enrollment, analyzed samples and comparisons, "
                 "with sites, original group labels and case and control counts when applicable "
                 "(about 150–200 words unless more was requested). "
+                "Cover the distinct primary and secondary comparisons in the supplied design passages, "
+                "including comparisons with null results, rather than repeating one group's counts. "
                 "Retain explicitly stated subgroup breakdowns. An analysis is not a new enrollment cohort; "
                 "different analyses may reuse participants. Do not claim that their samples are disjoint. "
+                "Keep the total sequenced controls separate from the controls used in each specific analysis. "
+                "Use the explicit Methods/Results comparison description for that analysis; do not replace "
+                "its denominator with an abstract-wide total. If counts differ across source passages and "
+                "the relationship is unclear, report the discrepancy rather than silently resolving it. "
+                "A matched subset is not additional recruitment. Do not guarantee no overlap between "
+                "presentation, convalescence, serology and sequencing samples without explicit evidence. "
                 "If a subset's membership or disease history is not specified, say so rather than guessing. "
                 "For a narrow follow-up answer just that point. Cite a PDF page for each comparison.")
+        if re.search(r'\b(?:necessity|necessary|sufficiency|sufficient|notwendig\w*|hinreich\w*)\b', question, re.I):
+            request['inference_criteria'] = (
+                'Distinguish necessity (loss/removal prevents the outcome) from sufficiency '
+                '(introducing the factor causes the outcome in the stated experimental background). '
+                'Restoring a depleted or conditionally unstable factor shows dependence or rescue; '
+                'it does not by itself establish that the factor alone is sufficient. '
+                'Name the actual intervention and control before classifying the inference. '
+                'Do not upgrade necessity to sufficiency or generalize outside the tested conditions.')
         if anchors:
             request["study_design_passages"] = anchors
         if experimental:
@@ -407,6 +460,15 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
                 "'did not measure' must not become 'measured no effect', and an explanation is not a finding. "
                 "In a yes/no question, lead with the answer and its limitation. "
                 "Use at most one short quotation if helpful. For a brief follow-up, use 2–4 sentences.")
+        if statistics:
+            request['statistical_comparison_passages'] = statistics
+            request['statistical_instruction'] = (
+                'These original passages keep the tested outcome, group, estimate and p-value together. '
+                'Preserve the authors\' trend/significant wording for each specific comparison. '
+                'Never transfer significance from a subtype or ratio to a broader group. '
+                'If the source calls it a trend, do not call it statistically significant. '
+                'Keep proportions of participants separate from proportions within their transcript profiles '
+                'or other measurements. Do not infer a significance threshold not supplied by the source.')
         # Keep unchanged article text ahead of conversation growth for the runner's prefix cache.
         return instructions + json.dumps(dict(paper=title, excerpts=passages, conversation=memory,
                                               **request), ensure_ascii=False)
@@ -420,10 +482,11 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
                 if type(part.get("page")) is int and 1 <= part["page"] <= 10000})
         anchors = _design_lines(passages, question) if asks_cohorts and not narrow_design else []
         interpretation = interpretation_passages(passages, question, history[-1][0] if history else "")
-        from originrag.analysis.reading_support import experimental_context_passages
+        from originrag.analysis.reading_support import experimental_context_passages, statistical_context_passages
         experimental = experimental_context_passages(passages, question)
-        while anchors or interpretation or experimental:
-            focused = render(memory, passages, anchors, interpretation, experimental=experimental)
+        statistics = statistical_context_passages(passages, question)
+        while anchors or interpretation or experimental or statistics:
+            focused = render(memory, passages, anchors, interpretation, experimental=experimental, statistics=statistics)
             if cost(focused) <= limit:
                 if source_notes is not None:
                     source_notes.extend(anchors)
@@ -431,8 +494,11 @@ def discussion_prompt(question, title, chunks, history, window, reserve, *, page
                     context_info["prompt_tokens_estimated"] = cost(focused)
                     context_info["interpretation_passages"] = interpretation
                     context_info['experimental_context_passages'] = experimental
+                    context_info['statistical_comparison_passages'] = statistics
                 return focused
-            if experimental:
+            if statistics:
+                statistics.pop()
+            elif experimental:
                 experimental.pop()
             elif interpretation:
                 interpretation.pop()

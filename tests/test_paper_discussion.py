@@ -259,7 +259,21 @@ def test_group_breakdown_is_not_crowded_out_by_repeated_comparisons():
     notes = []
     discussion_prompt("Explain the cohort structure.", "A survey", [], [], 8192, 600, pages=pages, source_notes=notes)
     assert {"page": 10, "text": breakdown} in notes
-    assert len(notes) <= 6
+    assert len(notes) <= 8
+
+
+def test_sample_sizes_in_negative_results_are_not_dropped_from_design_notes():
+    pages = [{'page': i, 'text': f'We compared 20 cases and 20 controls at site {i}.'} for i in range(1, 8)]
+    secondary = ('There was no significant association in secondary disease cases versus controls '
+                 '(n = 31 cases, n = 48 controls; rank-sum test, p = 0.41).')
+    paired = ('There was no significant difference in the secondary cases and matched controls '
+              '(n = 9 matched pairs; signed-rank test, p = 0.32).')
+    pages.append({'page': 8, 'text': secondary + ' ' + paired})
+    notes = []
+    discussion_prompt('Explain the cohort structure.', 'Trial', [], [], 8192, 600, pages=pages, source_notes=notes)
+    assert {'page': 8, 'text': secondary} in notes
+    assert {'page': 8, 'text': paired} in notes
+    assert len(notes) <= 8
 
 
 def test_clarifying_a_title_keeps_the_original_question(tmp_path):
@@ -425,6 +439,16 @@ def test_browser_drop_upload_read_reload_and_detach(tmp_path, monkeypatch, brows
               return [box.querySelectorAll('a').length, box.querySelector('code').textContent,
                       box.textContent.includes('[PDF p. 99]')];
             }""") == [3, "[PDF p. 1, 2]", True]
+            assert page.evaluate("""() => {
+              const box = document.createElement('div');
+              renderMarkdown(box, '[P1](/reader?paper_id=A&page=2) [P2](/reader?paper_id=B&page=7) ' +
+                '[wrong page](/reader?paper_id=A&page=7) [unknown](/reader?paper_id=X&page=2) ' +
+                '[extra](/reader?paper_id=A&page=2&next=evil) [delete](/api/delete) ' +
+                '[script](javascript:alert%281%29)', {
+                task: 'paper_discussion', context_info: {source_pages_by_paper: {A: [2], B: [7]}}
+              });
+              return Array.from(box.querySelectorAll('a')).map(a => [a.getAttribute('href'), a.target]);
+            }""") == [["/reader?paper_id=A&page=2", "_blank"], ["/reader?paper_id=B&page=7", "_blank"]]
             page.locator("#message").fill("Welche anderen Studien zeigen das auch?")
             page.locator("#send").click()
             pw.expect(page.locator("#chat")).to_contain_text("Searched across the library.", timeout=15000)

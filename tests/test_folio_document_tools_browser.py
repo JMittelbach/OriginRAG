@@ -213,14 +213,14 @@ def test_paragraph_dialog_selected_range_spacing_persists(folio_browser):
     page.get_by_role('tab', name='Layout', exact=True).click()
     page.get_by_role('button', name='Paragraph spacing', exact=True).click()
     dialog = page.get_by_role('dialog', name='Paragraph spacing', exact=True)
-    for label, value in [('Before (pt)', '12'), ('After (pt)', '18'), ('Line spacing', '1.75'), ('Indent (½-inch steps)', '2')]:
+    for label, value in [('Before (pt)', '12'), ('After (pt)', '18'), ('Line spacing', '1.75'), ('Left (pt)', '72')]:
         dialog.get_by_label(label, exact=True).fill(value)
     dialog.get_by_role('button', name='Apply spacing', exact=True).click()
     expect(dialog).to_have_count(0)
     expect(page.locator('#folioSaveStatus')).to_have_text('Saved')
     nodes = saved_document(browser)['content']['content']
     for node in nodes[:2]:
-        for key, value in {'spaceBefore': 12, 'spaceAfter': 18, 'lineHeight': 1.75, 'indent': 2}.items():
+        for key, value in {'spaceBefore': 12, 'spaceAfter': 18, 'lineHeight': 1.75, 'indentLeft': 72}.items():
             assert float(node['attrs'][key]) == value
     assert nodes[2].get('attrs', {}).get('indent', 0) == 0
     assert nodes[2].get('attrs', {}).get('spaceBefore', 0) == 0

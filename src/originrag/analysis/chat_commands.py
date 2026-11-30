@@ -37,6 +37,97 @@ def starts_new_topic(text):
         r"nouveau sujet|otra pregunta|nuevo tema)\s*[:.!?–—-]", text, re.I))
 
 
+def paper_choice_only(text, paper):
+    """Carry a pending question only across a bare identity/ordinal selection."""
+    from originrag.retrieval.paper_lookup import catalogue_words
+    words = ' ' + catalogue_words(without_conversational_decline(text)) + ' '
+    for value in (paper.get('title'), paper.get('doi'), paper.get('author'), paper.get('year')):
+        if value:
+            words = words.replace(' ' + catalogue_words(str(value)) + ' ', ' ')
+    allowed = set('the that this one paper article study by from titled called actually i mean meant only just '
+                  'please das die den dem dieses dieser eine ein paper artikel studie von mit dem titel '
+                  'ich meine meinte nur bitte'.split())
+    allowed.update(word for group in _ORDINALS for word in group.split())
+    return all(word in allowed or (word.isdigit() and 1 <= int(word) <= 100) for word in words.split())
+
+
+def named_reading_choice(text, choices):
+    """Resolve a short label only inside an explicit pending list, never the whole library."""
+    from originrag.retrieval.paper_lookup import catalogue_words
+    text = without_conversational_decline(text)
+    match = re.match(r'\s*(?:(?:no|nein|nee)[, ]+)?(?:(?:i (?:mean|meant)|actually|ich (?:meine|meinte))[, ]+)?'
+                     r'(?:the|that|this|das|die|der)\s+([^.!?:;]{1,80}?)\s+'
+                     r'(?:one|paper|article|study|artikel|studie)\b(?P<tail>.*)$', text, re.I)
+    if not match:
+        return None
+    tail = match['tail'].strip(' .!?:;, ')
+    if (re.match(r"(?:or|oder|and|und|but|aber|no|nein|not|nicht|is not|isn't|ist nicht)\b", tail, re.I)
+            or re.search(r'\b(?:the|that|this|das|die|der)\s+[^.!?:;]{1,80}\s+(?:one|paper|article|study|artikel|studie)\b', tail, re.I)):
+        return None, True
+    label = set(catalogue_words(match[1]).split())
+    if not label or not any(len(word) >= 3 for word in label):
+        return None, bool(tail)
+    matches = [p for p in choices if label <= set(catalogue_words(' '.join(
+        str(p.get(key) or '') for key in ('title', 'author', 'year'))).split())]
+    if len(matches) != 1:
+        return None, bool(tail)
+    return matches[0], bool(tail and controls(tail) not in {'please', 'bitte'})
+
+
+def locate_paper_request(text, title='', identity=()):
+    """Only a locator action; additional questions must still be answered."""
+    if not re.search(r'\b(?:paper|article|study|artikel|studie)\b', controls(text)):
+        return False
+    if title:
+        match = re.search(re.escape(title), text, re.I)
+        if match:
+            tail = controls(text[match.end():]).strip(' "“”\'')
+            if tail and not re.fullmatch(
+                r'(?:(?:in|from) (?:my|our|the) (?:library|corpus|catalogue)|'
+                r'in (?:meiner|unserer|der) bibliothek|im (?:korpus|bestand))?(?: ?please| ?bitte)?', tail):
+                return False
+            text = text[:match.start()] + 'selected paper'
+    text = controls(without_conversational_decline(text))
+    text = re.sub(r'^(?:(?:in|from|within) (?:my|our|the) (?:library|corpus|catalogue)|'
+                  r'in (?:meiner|unserer|der) bibliothek|im (?:korpus|bestand))[, :]+', '', text)
+    text = re.sub(r'^(?:(?:now|please|bitte|jetzt)[, ]+)+', '', text)
+    if re.search(r'[.;!?]\s+\S', text):
+        return False
+    prefix = re.match(
+        r'(?:(?:can|could|would) you |kannst du )?(?:please |bitte )?'
+        r'(?:find|show|give|open|zeige?|finde?|gib|öffne|oeffne)(?: me| mir)?\s+(.*?)\b(?:paper|article|study|artikel|studie)\b', text)
+    if not prefix:
+        return False
+    from originrag.retrieval.paper_lookup import catalogue_words
+    qualifiers = set('the a an one this that only just latest newest recent new selected '
+                     'das den die ein eine einen dieses nur neu neue neuste neueste bitte'.split())
+    qualifiers.update(catalogue_words(' '.join(str(v or '') for v in identity)).split())
+    if not set(catalogue_words(prefix[1]).split()) <= qualifiers:
+        return False
+    return bool(re.match(
+        r'(?:(?:can|could|would) you |kannst du )?(?:please |bitte )?'
+        r'(?:find|show|give|open|zeige?|finde?|gib|öffne|oeffne)(?: me| mir)?\b', text)
+        and re.search(r'\b(?:paper|article|study|artikel|studie)\b', text)
+        and not re.search(r'\b(?:and|then|und|dann|summari[sz]e|explain|describe|discuss|compare|quote|quotation|'
+                          r'passage|references|sources|bibliography|figures|tables|images|methods|'
+                          r'what|how|why|which|findings|results|conclusion|'
+                          r'zusammenfass\w*|erklär\w*|erklaer\w*|besprech\w*|'
+                          r'was|wie|warum|welche\w*|zitat|textstelle|ergebnisse)\b', text))
+
+
+def response_followup(message):
+    """Presentation changes refer to the last answer, not a fresh corpus query."""
+    if starts_new_topic(message):
+        return False
+    text = controls(message)
+    text = re.sub(r'^(?:(?:now|and|also|so|please|bitte|jetzt|und|can you|could you|kannst du)[, ]+)+', '', text)
+    return bool(re.search(
+        r'^(?:make (?:it|that|this)\b|(?:explain|say|translate|rewrite|rephrase|summari[sz]e) (?:it|that|this)\b|'
+        r'(?:give|show) me (?:an?|another) (?:simple |concrete |short |practical )?example(?:[.!?]*$| of (?:that|this)\b)|'
+        r'mach (?:es|das)\b|(?:erklär\w*|erklaer\w*) (?:mir )?(?:es|das)\b|'
+        r'(?:shorter|simpler|more briefly|more simply|less formal|kürzer|kuerzer|einfacher)[.!?]*$)', text))
+
+
 _CONTROLS = frozenset("""please could would give show find list liste papers paper article articles study studies library online internet search scrape webscrape webscraping
 summarize summarise first second third zeige finde bitte artikel studien paper fass fasse zusammen
 kannst bibliothek siehst zeig zeige nenn nenne mir meine mein diese dieses denen montre trouve donne articles études résume résumer dame muestra busca
@@ -63,6 +154,7 @@ _UNCHANGED |= frozenset('eleven twelve thirteen fourteen fifteen sixteen sevente
                        'twenty thirty forty fifty sixty seventy eighty ninety hundred thousand '
                        'elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn '
                        'zwanzig dreißig vierzig fünfzig sechzig siebzig achtzig neunzig hundert tausend'.split())
+_UNCHANGED |= frozenset('main last previous primary original current'.split())
 
 _LITERAL = r'https?://\S+|10\.\d{4,9}/\S+|`[^`]*`|"[^"]*"|“[^”]*”|«[^»]*»'
 _TOKEN = re.compile(_LITERAL + r'|[\w]+(?:[-./’\'][\w]+)*', re.I)
@@ -228,7 +320,7 @@ _ORDINALS = (
 )
 _POSITION = {word: i for i, words in enumerate(_ORDINALS, 1) for word in words.split()}
 _POS = r"(?:#?\d{1,3}(?:st|nd|rd|th|\.)?|" + "|".join(_POSITION) + ")"
-_ITEM = rf"(?:(?:the|das|den|die|le|la|el) )?(?:(?:paper|article|artikel|artículo|number|nummer|numéro|número) )?({_POS})(?: (?:one|paper|article|artikel|artículo))?"
+_ITEM = rf"(?:(?:the|that|this|das|den|die|le|la|el) )?(?:(?:paper|article|artikel|artículo|number|nummer|numéro|número) )?({_POS})(?: (?:one|paper|article|artikel|artículo))?"
 
 
 @dataclass(frozen=True)
@@ -290,13 +382,13 @@ def discussion_number(message):
     if correction:
         return _number(correction[1])
     matches = list(re.finditer(
-        rf"\b(?:(?:the|das|der|dem|den) ({_POS}) (?:paper|article|study|one|artikel|studie)|"
+        rf"\b(?:(?:the|that|this|das|der|dem|den) ({_POS}) (?:paper|article|study|one|artikel|studie)|"
         rf"(?:paper|article|study|artikel|studie) (?:number |nummer )?({_POS}))(?!\w)", text))
     if len(matches) != 1 or re.search(r"\b(?:not|except|excluding|without|nicht|ohne|kein\w*|außer|ausser)\b", text):
         return None
     if re.search(r'\b(?:compare|comparison|versus|vs|vergleich\w*)\b|(?:\band|\bund|&)\s+(?:the |das |dem |den |paper )?' + _POS + r'(?!\w)', text):
         return None
-    asking = re.match(r"(?:what|why|how|explain|describe|tell me|was|wie|warum|erklär\w*|beschreib\w*)\b", text)
+    asking = re.match(r"(?:who|when|what|why|how|explain|describe|tell me|wer|wann|was|wie|warum|erklär\w*|beschreib\w*)\b", text)
     discussing = re.search(r'\b(?:summari[sz]e|discuss|read|talk|look at|go through|unterhalt\w*|besprech\w*|durchles\w*|lesen|lies)\b', text)
     if not asking and not discussing:
         return None

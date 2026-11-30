@@ -5,7 +5,7 @@ import unicodedata
 
 
 _CHECK = re.compile(
-    r"\b(?:prov(?:e|es|en)|proof|direct(?:ly)?|measur\w*|infer\w*|conclud\w*|"
+    r"\b(?:prov(?:e|es|en)|proof|necessity|sufficiency|necessary|sufficient|direct(?:ly)?|measur\w*|infer\w*|conclud\w*|"
     r"beweis\w*|beleg\w*|direkt\w*|gemessen|mess\w*|schlussfolg\w*|"
     r"heisst|bedeutet|zeigt das|does (?:that|this) mean)\b", re.I)
 _CUES = (
@@ -15,6 +15,7 @@ _CUES = (
     (3, re.compile(r"\b(?:not (?:statistically )?significant|did not differ significantly|"
                    r"no significant|does not (?:prove|establish|imply)|cannot (?:exclude|rule out))\b", re.I)),
     (1, re.compile(r"\b(?:limitation\w*|inferred|inference|consistent with)\b", re.I)),
+    (2, re.compile(r'\b(?:essential|necessary|sufficient|dependent on)\b', re.I)),
 )
 _STOP = set("what which were this that they their does could would mean please paper study"
             " explain briefly measured directly measure about findings nicht bitte haben wurden"
@@ -22,6 +23,17 @@ _STOP = set("what which were this that they their does could would mean please p
 _CAUSAL = re.compile(r"\b(?:causal\w*|causat\w*|kausal\w*|urs[aä]ch\w*)\b", re.I)
 _CAUSAL_DESIGN = re.compile(r"\b(?:causal\w*|causat\w*|kausal\w*|urs[aä]ch\w*|"
                             r"random\w*|confound\w*|observational|beobachtungs\w*)\b", re.I)
+
+_EDITORIAL = re.compile(
+    r"(?:^|\n)[ \t]*(?:eLife Assessment|Editor(?:s|['’]s|s['’])? (?:assessment|summary)|"
+    r"Editorial (?:assessment|summary)|Peer review assessment)[ \t]*\n"
+    r"(?P<text>.{20,4000}?)(?=\n[ \t]*(?:Abstract|Introduction)\b)", re.I | re.S)
+
+
+def editorial_passages(passages):
+    """Identify explicitly headed editorial material, not the authors' findings."""
+    return [{'page': part.get('page'), 'text': ' '.join(match['text'].split())}
+            for part in passages[:3] for match in _EDITORIAL.finditer(part.get('text', ''))][:3]
 
 
 def _words(text):
@@ -50,6 +62,8 @@ def interpretation_passages(passages, question, previous_question=""):
     if not overview and not _CHECK.search(unicodedata.normalize("NFKC", question)):
         return []
     keywords = _words(question) | _words(previous_question)
+    if re.search(r'\b(?:necessity|sufficiency|necessary|sufficient)\b', question, re.I):
+        keywords |= {'essential', 'necessary', 'sufficient', 'dependent'}
     candidates, seen = [], set()
     for part in passages:
         page = part.get("page")
@@ -98,6 +112,27 @@ def experimental_context_passages(passages, question):
     return candidates[:4]
 
 
+def statistical_context_passages(passages, question):
+    """Retain original comparison labels with p-values, not an inferred significance verdict."""
+    if not re.search(r'\b(?:compar\w*|versus|vs|differen\w*|significan\w*|trend\w*|vergleic\w*|unterschied\w*)\b', question, re.I):
+        return []
+    keywords = _words(question)
+    candidates, seen = [], set()
+    for part in passages:
+        if type(part.get('page')) is not int or part['page'] < 1:
+            continue
+        for sentence in source_sentences(part.get('text', '')):
+            if (not 40 <= len(sentence) <= 1000 or sentence in seen or
+                    not re.search(r'\b[pq]\s*[=<>≤≥]\s*\d', sentence, re.I)):
+                continue
+            overlap = len(_words(sentence) & keywords)
+            if not overlap:
+                continue
+            seen.add(sentence)
+            candidates.append((overlap, len(candidates), {'page': part['page'], 'text': sentence}))
+    return [p for _, _, p in sorted(candidates, key=lambda row: (-row[0], row[1]))[:5]]
+
+
 def brief_overview_passages(passages, question):
     """A bounded introduction plus source qualifications for a short, untargeted overview."""
     from originrag.analysis.chat_commands import controls
@@ -111,7 +146,7 @@ def brief_overview_passages(passages, question):
     usable = [p for p in passages if type(p.get('page')) is int and p['page'] > 0 and p.get('text')]
     if len(usable) <= 3:
         return []
-    opening = usable[:2]
+    opening = [{**part, 'text': _EDITORIAL.sub('\n', part['text'])} for part in usable[:2]]
     if not 1200 <= sum(len(p['text']) for p in opening) <= 14000:
         return []
     selected = list(opening)

@@ -188,6 +188,25 @@ function imageDimension(value) {
   return match && Number(match[1]) > 0 ? Math.min(2400, Math.max(1, Math.round(Number(match[1])))) : null;
 }
 
+function indentPoints(value) {
+  const match = /^(-?\d+(?:\.\d+)?)(pt|px|in|cm|mm)$/.exec(value || '');
+  if (!match) return null;
+  const points = Number(match[1]) * ({pt: 1, px: .75, in: 72, cm: 72 / 2.54, mm: 72 / 25.4}[match[2]]);
+  return Math.round(Math.max(-288, Math.min(288, points)) * 100) / 100;
+}
+
+export function selectedParagraphs(state) {
+  const found = new Map();
+  for (const {$from, $to} of state.selection.ranges) {
+    state.doc.nodesBetween($from.pos, $to.pos, (node, pos) => {
+      if (!['paragraph', 'heading'].includes(node.type.name)) return;
+      if (!state.selection.empty && pos + 1 === $to.pos) return false;
+      found.set(pos, node);
+    });
+  }
+  return [...found].map(([pos, node]) => ({pos, node}));
+}
+
 const ParagraphLayout = Extension.create({
   name: 'paragraphLayout',
   addGlobalAttributes() {
@@ -206,7 +225,12 @@ const ParagraphLayout = Extension.create({
       }])),
       indent: {default: 0,
         parseHTML: element => Math.min(8, Math.max(0, parseInt(element.getAttribute('data-indent'), 10) || 0)),
-        renderHTML: attrs => attrs.indent ? {'data-indent': attrs.indent, style: `margin-left: ${attrs.indent * 0.5}in`} : {}},
+        renderHTML: attrs => attrs.indent && attrs.indentLeft == null ? {'data-indent': attrs.indent, style: `margin-left: ${attrs.indent * 0.5}in`} : {}},
+      ...Object.fromEntries([['indentLeft', 'margin-left'], ['indentRight', 'margin-right'], ['firstLineIndent', 'text-indent']].map(([key, css]) => [key, {
+        default: null,
+        parseHTML: element => key === 'indentLeft' && element.hasAttribute('data-indent') ? null : indentPoints(element.style.getPropertyValue(css)),
+        renderHTML: attrs => typeof attrs[key] === 'number' && Math.abs(attrs[key]) <= 288 ? {style: `${css}: ${attrs[key]}pt`} : {},
+      }])),
       lineHeight: {default: null,
         parseHTML: element => { const v = Number(element.style.lineHeight); return v >= 1 && v <= 3 ? String(Math.round(v * 100) / 100) : null; },
         renderHTML: attrs => attrs.lineHeight ? {style: `line-height: ${attrs.lineHeight}`} : {}},
@@ -224,11 +248,14 @@ const ParagraphLayout = Extension.create({
       },
       changeIndent: amount => ({state, dispatch}) => {
         const transaction = state.tr;
-        state.doc.nodesBetween(state.selection.from, state.selection.to, (node, pos) => {
-          if (['paragraph', 'heading'].includes(node.type.name)) transaction.setNodeMarkup(pos, undefined, {...node.attrs, indent: Math.min(8, Math.max(0, (node.attrs.indent || 0) + amount))});
-        });
+        for (const {node, pos} of selectedParagraphs(state)) {
+          const attrs = node.attrs.indentLeft == null
+            ? {indent: Math.min(8, Math.max(0, (node.attrs.indent || 0) + amount))}
+            : {indentLeft: Math.max(-288, Math.min(288, node.attrs.indentLeft + amount * 36))};
+          if (Object.entries(attrs).some(([key, value]) => value !== node.attrs[key])) transaction.setNodeMarkup(pos, undefined, {...node.attrs, ...attrs});
+        }
         if (dispatch && transaction.docChanged) dispatch(transaction);
-        return true;
+        return transaction.docChanged;
       },
     };
   },
