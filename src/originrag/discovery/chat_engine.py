@@ -57,7 +57,8 @@ def clean_query(query):
 
 def europepmc(query, since='', kind='journal-article', offset=0, issns=(), subject='', topics=(), topic_mode='any'):
     # Construct the provider syntax here; neither the user nor the model supplies it.
-    phrase = lambda text: 'TITLE_ABS:"' + ' '.join(re.findall(r'[^\W_]+(?:-[^\W_]+)*', text)) + '"'
+    def phrase(text):
+        return 'TITLE_ABS:"' + ' '.join(re.findall(r'[^\W_]+(?:-[^\W_]+)*', text)) + '"'
     if subject or topics:
         terms = re.findall(r'[^\W_]+(?:-[^\W_]+)*', subject)
         parts = [phrase(t) for t in terms if t.casefold() not in {'and', 'or', 'for', 'with', 'of', 'the', 'in'}]
@@ -254,7 +255,8 @@ def ranked_items(response, items):
         raise ValueError('invalid_relevance_response')
     selected = []
     seen = set()
-    normalize = lambda text: ' '.join(text.split()).casefold()
+    def normalize(text):
+        return ' '.join(text.split()).casefold()
     for match in matches:
         if not isinstance(match, dict) or type(match.get('id')) is not int or not 0 <= match['id'] < len(items):
             raise ValueError('invalid_relevance_response')

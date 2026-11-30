@@ -37,6 +37,8 @@ def excludes_venue(text):
 
 def lookup_instructions(text):
     """Repair a leading request wrapper, stopping before the actual title clues."""
+    text = re.sub(r'^(?:(?:please|bitte) )?\w+ (?:me|mir)\b',
+                  lambda match: controls(match[0]), text, flags=re.I)
     permitted = set('can could would you kannst konntest könntest magst wurdest würdest du mir me '
                     'please bitte einmal mal show find give zeig zeige finde gib schick schicke '
                     'the one das den die dem der ein eine einen eines only just nur '
@@ -49,6 +51,19 @@ def lookup_instructions(text):
             return ' '.join([*repaired, text[match.start():]])
         repaired.append(candidate)
     return ' '.join(repaired)
+
+
+def exact_title_request(message, title):
+    """A known full title after a locator command asks for a link, not a summary."""
+    title = catalogue_words(title)
+    if not title:
+        return False
+    words = catalogue_words(lookup_instructions(message))
+    return bool(re.fullmatch(
+        r'(?:(?:can|could|would) you |kannst du )?(?:please |bitte )?'
+        r'(?:show|find|give|zeige?|finde?|gib)(?: me| mir)? (?:bitte )?'
+        r'(?:(?:the|das|den) (?:paper|article|study|artikel|studie) (?:titled |called |mit dem titel )?)?'
+        + re.escape(title) + r'(?: please| bitte)?', words))
 
 
 def citation_lookup(text):

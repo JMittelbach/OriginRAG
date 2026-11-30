@@ -54,6 +54,19 @@ def test_no_joint_match_does_not_expand_to_wrong_papers(chat):
     assert r["sources"] == [] and "No title" in r["answer"]
 
 
+@pytest.mark.parametrize('question', [
+    'geb mir das neue X9B paper aus nature comm',
+    'bitte geb mir das neue X9B paper aus nature comm',
+    'giev me the newest X9B paper in Nature Comm',
+    'shwo me the newest X9B paper in Nature Comm',
+])
+def test_request_verb_typos_do_not_turn_a_lookup_into_retrieval(chat, question):
+    app, _ = chat
+    result = app.run_turn(question, {})
+    assert result['task'] == 'library_status'
+    assert [p['paper_id'] for p in result['sources']] == ['new']
+
+
 @pytest.mark.parametrize("correction", [
     "no thanks ubt i meant onyl the one new paper fpür X9B in nature comm",
     "No, thanks. I meant just the newest paper about X9B in Nature Communications.",
@@ -342,3 +355,16 @@ def test_conversational_lookup_does_not_swallow_other_actions(question):
 ])
 def test_output_instructions_are_not_a_journal_name(question):
     assert citation_lookup(question) is None
+
+
+@pytest.mark.parametrize('message,expected', [
+    ('Show me the paper titled A study of sensors.', True),
+    ('Please find the paper A study of sensors.', True),
+    ('Gib mir das Paper mit dem Titel A study of sensors.', True),
+    ('Show me the paper titled A study of sensors and explain the methods.', False),
+    ('Summarize A study of sensors.', False),
+    ('Do not show me the paper titled A study of sensors.', False),
+])
+def test_full_title_locator_is_not_a_content_question(message, expected):
+    from originrag.retrieval.paper_lookup import exact_title_request
+    assert exact_title_request(message, 'A study of sensors') == expected

@@ -201,6 +201,15 @@ def controls(text):
     text = re.sub(_LITERAL + r"|\b(can|could|would) u\b",
                   lambda m: m[1] + " you" if m[1] else m[0], text)
     text = re.sub(r"^gimme\b", "give me", text)
+    def request_verb(match):
+        verb, recipient = match[2], match[3]
+        vocabulary = ('gib', 'zeig', 'nenn') if recipient == 'mir' else ('give', 'show', 'find')
+        choices = [word for word in vocabulary if _near(verb, word)]
+        if verb not in _UNCHANGED and verb not in vocabulary and len(choices) == 1:
+            return (match[1] or '') + choices[0] + ' ' + recipient
+        return match[0]
+    # Short verbs are corrected only in a request prefix, never as scientific terms.
+    text = re.sub(r'^(please |bitte )?([a-z]{3,5}) (me|mir)\b', request_verb, text)
     text = re.sub(r",\s*(?:please|bitte|por favor|s’il te plaît|merci)$", "", text)
     return text
 

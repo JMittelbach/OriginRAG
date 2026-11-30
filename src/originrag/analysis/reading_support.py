@@ -46,7 +46,8 @@ def source_sentences(text):
 
 def interpretation_passages(passages, question, previous_question=""):
     """Copy measured-vs-inferred qualifiers; never invent a conclusion or substitute prior replies."""
-    if not _CHECK.search(unicodedata.normalize("NFKC", question)):
+    overview = bool(re.search(r'\b(?:summ\w*|main findings?|primary findings?|zusammenfass\w*|hauptergebnis\w*)\b', question, re.I))
+    if not overview and not _CHECK.search(unicodedata.normalize("NFKC", question)):
         return []
     keywords = _words(question) | _words(previous_question)
     candidates, seen = [], set()
@@ -63,7 +64,7 @@ def interpretation_passages(passages, question, previous_question=""):
                 continue
             strength = sum(weight for weight, pattern in _CUES if pattern.search(normalized))
             overlap = len(_words(sentence) & keywords)
-            if not strength or not overlap:
+            if not strength or (not overlap and not (overview and _CUES[0][1].search(normalized))):
                 continue
             seen.add(sentence)
             candidates.append((strength + 2 * overlap, page, sentence))
@@ -89,9 +90,48 @@ def experimental_context_passages(passages, question):
             if not 40 <= len(sentence) <= 1100:
                 continue
             system = re.search(r'\b(?:mutant\w*|mutation\w*|strain\w*|clone\w*|cell line\w*|'
-                               r'knock\w*|loss-of-function|deletion\w*|condition\w*)\b', sentence, re.I)
+                               r'knock\w*|loss-of-function|deletion\w*|conditional)\b', sentence, re.I)
             qualifier = re.search(r'\b(?:failed|unable|did not|could not|loss-of-function|'
                                   r'conditional|only when|in (?:the )?(?:absence|presence))\b', sentence, re.I)
             if system and qualifier and sentence not in [row['text'] for row in candidates]:
                 candidates.append({'page': part['page'], 'text': sentence})
     return candidates[:4]
+
+
+def brief_overview_passages(passages, question):
+    """A bounded introduction plus source qualifications for a short, untargeted overview."""
+    from originrag.analysis.chat_commands import controls
+    text = controls(question)
+    if (not re.search(r'\b(?:summari[sz]e|summary|summarizing|zusammenfass\w*)\b', text)
+            or not re.search(r'\b(?:brief\w*|short\w*|kurz\w*|[1-4]|one|two|three|four)\b', text)
+            or re.search(r'\b(?:how|why|which|what|methods?|limitations?|cohorts?|figures?|tables?|'
+                         r'sections?|supplement\w*|compare|comparison|wie|warum|welche\w*)\b', text)
+            or re.search(r'\b(?:about|regarding|specifically|focusing|zu|über)\b', text)):
+        return []
+    usable = [p for p in passages if type(p.get('page')) is int and p['page'] > 0 and p.get('text')]
+    if len(usable) <= 3:
+        return []
+    opening = usable[:2]
+    if not 1200 <= sum(len(p['text']) for p in opening) <= 14000:
+        return []
+    selected = list(opening)
+    for part in usable[2:]:
+        heading = re.search(r'(?:^|\n)\s*(?:Discussion|Results and discussion|Conclusions?|Concluding remarks)\s*\n',
+                            part['text'], re.I)
+        if not heading:
+            continue
+        sentences = []
+        for sentence in source_sentences(part['text'][heading.end():]):
+            if len(' '.join(sentences + [sentence])) > 1600:
+                break
+            sentences.append(sentence)
+            if len(sentences) == 3:
+                break
+        if sentences:
+            selected.append({'page':part['page'], 'text':' '.join(sentences)})
+        if len(selected) >= 4:
+            break
+    for part in interpretation_passages(usable, question) + experimental_context_passages(usable, question):
+        if not any(p['page'] == part['page'] and part['text'] in ' '.join(p['text'].split()) for p in selected):
+            selected.append(part)
+    return selected

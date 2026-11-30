@@ -3,12 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from test_chat_web_search import external_app
+from test_chat_web_search import external_app as _external_app
 import web_chat
 from originrag.analysis.chat_commands import discussion_number, reading_selection
 from originrag.discovery.reading import discussion_items, library_continuation, reading_prompt
 from originrag.discovery.chat_search import WebSearch
 from originrag.discovery import chat_engine
+
+external_app = _external_app
 
 
 @pytest.mark.parametrize('question', [

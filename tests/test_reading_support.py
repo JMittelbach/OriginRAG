@@ -71,6 +71,58 @@ def test_no_fabricated_page_numbers():
                                        "Did they directly measure temperature?")
 
 
+def test_summary_retains_explicit_unmeasured_quantities_without_question_keyword_overlap():
+    selected = interpretation_passages(sample_passages(), 'Summarize this paper in three sentences.')
+    assert selected == sample_passages()[:1]
+    prompt, _ = discussion_prompt('Summarize this paper.', 'Sensors', [], [], 4096, 500,
+                                  pages=sample_passages())
+    payload = json.loads(prompt.split('\n', 1)[1])
+    assert payload['measurement_and_inference_passages'] == selected
+
+
+def test_clinical_exclusion_conditions_are_not_conditional_mutants():
+    from originrag.analysis.reading_support import experimental_context_passages
+    assert not experimental_context_passages([{'page': 2, 'text':
+        'Children with another condition were excluded if they were unable to participate.'}],
+        'Summarize this paper.')
+
+
+def test_brief_overview_is_bounded_and_preserves_source_limitations():
+    from originrag.analysis.reading_support import brief_overview_passages
+    pages=[{'page':i,'text':('We studied optical sensors in a field experiment. '*20)} for i in range(1,6)]
+    pages[-1]['text']='We did not directly measure temperature; we inferred it from resistance.'
+    original=json.dumps(pages)
+    selected=brief_overview_passages(pages,'Summarize this paper in three short sentences.')
+    assert selected == pages[:2] + pages[-1:]
+    info={}
+    prompt,_=discussion_prompt('Summarize this paper briefly.','Sensors',[],[],8192,800,pages=pages,context_info=info)
+    assert info['source_scope']=='overview'
+    assert json.loads(prompt.split('\n',1)[1])['excerpts']==selected
+    assert info['source_pages']==[1,2,5]
+    assert json.dumps(pages)==original
+    assert estimate_prompt_tokens(prompt)+800+128 <=8192
+
+
+def test_brief_overview_includes_authors_discussion_without_fabricating_a_summary():
+    from originrag.analysis.reading_support import brief_overview_passages
+    pages=[{'page':i,'text':'An experimental report on optical sensors. '*20} for i in range(1,6)]
+    summary='We studied sensors in two cities. Both sites had improved calibration. Further work is needed.'
+    pages[3]['text']='Discussion\n'+summary+'\nMore text. '*60
+    assert {'page':4,'text':summary} in brief_overview_passages(pages,'Briefly summarize this paper.')
+
+
+@pytest.mark.parametrize('question', [
+    'Summarize the methods briefly.', 'Summarize this paper and explain its limitations.',
+    'Please summarize figure 3.', 'Summarize what they measured in three sentences.',
+    'Summarize this paper in detail.', 'Brief summary specifically about coastal sites.',
+    'Summarize the paper, focusing on wind speed.',
+])
+def test_focused_or_detailed_reading_does_not_take_overview_shortcut(question):
+    from originrag.analysis.reading_support import brief_overview_passages
+    pages=[{'page':i,'text':'Some article text. '*100} for i in range(1,8)]
+    assert not brief_overview_passages(pages,question)
+
+
 def test_causal_question_does_not_highlight_unrelated_nonsignificant_findings():
     unrelated = {"page": 2, "text": "No significant association was found between a different measure and the outcome."}
     relevant = {"page": 3, "text": "The observational design does not establish a causal effect of tree cover on temperature."}

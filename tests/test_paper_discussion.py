@@ -162,6 +162,45 @@ def test_natural_design_followups_keep_focus(question):
     assert not refers_to_paper("Explain the 12 principles of design.")
 
 
+@pytest.mark.parametrize("question", [
+    "Which countries were the cohorts from?",
+    "Where were the samples collected?",
+    "What were the exclusion criteria?",
+    "Which instruments were used for the measurements?",
+    "How large were the datasets?",
+    "How were the models evaluated?",
+    "And when were the participants recruited?",
+    "Aus welchen Ländern stammen die Kohorten?",
+    "Wie wurden die Proben untersucht?",
+    "Make it simpler.",
+    "Explain that in simple terms.",
+    "Please rephrase it.",
+])
+def test_definite_study_components_are_paper_followups(question):
+    assert refers_to_paper(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Which countries have the highest malaria incidence?",
+    "Which datasets were used to train GPT-4?",
+    "What were the exclusion criteria for the new cancer trial?",
+    "How were the models evaluated in the latest robotics papers?",
+    "Where were samples of Martian soil collected?",
+])
+def test_new_topics_are_not_definite_study_followups(question):
+    assert not refers_to_paper(question)
+
+
+def test_narrow_design_question_does_not_request_a_full_cohort_breakdown():
+    notes = []
+    prompt, _ = discussion_prompt('Which countries were the cohorts from?', 'Trial', [], [], 4096, 600,
+        pages=[{'page': 2, 'text': 'Participants were recruited in Canada and Italy.'}], source_notes=notes)
+    payload = json.loads(prompt.split('\n', 1)[1])
+    assert '1–3 sentences' in payload['requested_detail']
+    assert '150–200 words' not in prompt and not notes
+    assert payload['excerpts'][0]['text'] == 'Participants were recruited in Canada and Italy.'
+
+
 def test_design_source_notes_are_from_supplied_pages_only():
     primary = "We performed unmatched comparisons of 39 patients and 65 controls and paired comparisons of 12 pairs."
     pages = [{"page": 4, "text": primary}, {"page": 7, "text": primary}]

@@ -2,7 +2,9 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import expect
-from test_web_onboarding_browser import browser_page  # noqa: F401
+from test_web_onboarding_browser import browser_page as _browser_page
+
+browser_page = _browser_page
 
 
 RESULT = {"task": "web_discovery", "answer": "Web search · Crossref · 1 result for “graph algorithms”.",
@@ -13,6 +15,31 @@ RESULT = {"task": "web_discovery", "answer": "Web search · Crossref · 1 result
 
 def show(page, result=RESULT):
     page.evaluate("r => addMessage('assistant', r.answer, resultMeta(r), r)", result)
+
+
+def test_general_conversation_has_markdown_and_honest_compaction_without_evidence_cards(browser_page):
+    page, _, _, _ = browser_page
+    page.locator('#guideSkip').click()
+    show(page, {'task':'general_chat', 'answer':'A **shorter explanation**.',
+                'source_scope':'general_knowledge', 'history_compacted':True, 'sources':[]})
+    answer=page.locator('.assistant').last
+    expect(answer.locator('strong')).to_have_text('shorter explanation')
+    expect(answer).to_contain_text('no library search')
+    expect(answer).to_contain_text('full chat saved')
+    assert not answer.locator('.answer-warnings, .result-summary, .sources-box').count()
+    show(page, {'task':'chat_history','answer':'Papers discussed in this chat:\n\n- A study', 'sources':[]})
+    assert not page.locator('.assistant').last.locator('.answer-warnings, .result-summary').count()
+
+
+def test_short_overview_discloses_selected_passages_without_extra_controls(browser_page):
+    page, _, _, _ = browser_page
+    page.locator('#guideSkip').click()
+    show(page, {'task': 'paper_discussion', 'paper_id': 'A', 'answer': 'A short overview.',
+                'context_info': {'source_scope': 'overview'}, 'sources': []})
+    answer = page.locator('.assistant').last
+    expect(answer).to_contain_text('Overview from selected passages')
+    expect(answer.get_by_role('link', name='Open paper')).to_have_attribute('href', '/reader?paper_id=A')
+    assert not answer.locator('.answer-warnings, .result-summary, .sources-box').count()
 
 
 def test_compact_external_results_and_background_import(browser_page, tmp_path):

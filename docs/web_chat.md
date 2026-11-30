@@ -93,7 +93,16 @@ library search, “Back to the original paper” returns to the first paper disc
 in this chat. “Back to the previous paper” returns to the previous distinct paper.
 Short follow-ups can refer to earlier points in the same discussion; “Thanks”
 doesn't start a search or clear the selected paper.
+Questions such as “Where were the samples collected?” stay with that paper,
+including after reopening the chat. A request for a known title or DOI needs no
+model-generated summary.
 Replies default to English; ask explicitly for another language when needed.
+You can ask for a general explanation or paste a sentence to rewrite without a
+library search. Follow-ups such as “make that shorter” stay with that reply;
+“back to the paper” resumes your reading. “Which papers have we discussed in this
+chat?” lists the selected papers from the saved conversation, without asking the
+model to remember their titles. General replies are labelled separately from
+library research and do not count as source evidence.
 “Summarize the second paper briefly” uses the displayed list, including after
 reopening the chat. “Only the newest paper from that list” narrows that list;
 if the recorded publication years are tied or missing, the chat asks which title.
@@ -113,7 +122,9 @@ If the search planner changes a number, identifier or negation, ordinary researc
 chat discards that rewrite and searches with your original wording. An unclear
 topic still needs clarification; a rejected rewrite is not evidence of an empty library.
 
-The reader uses the full extracted article when it fits, otherwise selected
+Brief, untargeted summaries use the opening pages, discussion excerpts and source qualifications,
+with an “Overview from selected passages” label. Detailed follow-ups can still read
+the full article. The reader uses the full extracted article when it fits, otherwise selected
 passages. If a saved extraction is missing, it can read the registered PDF directly
 within size limits. Long conversations use selected excerpts of earlier messages alongside
 recent turns; a small notice tells you when this happens. The full saved chat is

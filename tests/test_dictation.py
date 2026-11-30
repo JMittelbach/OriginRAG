@@ -111,11 +111,29 @@ def test_dictation_records_retries_and_inserts_without_sending(dictation_page, t
         route.fulfill(status=429 if len(attempts) == 1 else 200,
                       json={"error":"Busy"} if len(attempts) == 1 else {"text":"Welche Studien?"})
     page.route("**/api/dictation", speech)
-    page.evaluate("""() => { navigator.mediaDevices.getUserMedia = async () => {
-      const ctx = new AudioContext(); await ctx.resume();
-      const osc = ctx.createOscillator(), dest = ctx.createMediaStreamDestination();
-      osc.connect(dest); osc.start(); window.testMic = dest.stream; return dest.stream;
-    }; }""")
+    # Exercise capture/retry UI without requiring an audio clock or device in headless CI.
+    page.evaluate("""() => {
+      window.AudioContext = class {
+        state = 'running'; destination = {};
+        audioWorklet = {addModule: async url => { if (!(await fetch(url)).ok) throw Error('Missing worklet'); }};
+        async resume() {} async close() { this.state = 'closed'; }
+        createMediaStreamSource() { return {connect() {}}; }
+      };
+      window.AudioWorkletNode = class {
+        constructor() {
+          this.port = {postMessage: () => {
+            this.port.onmessage({data:new Int16Array(16000)});
+            this.port.onmessage({data:'end'});
+          }};
+        }
+        connect() {}
+      };
+      navigator.mediaDevices.getUserMedia = async () => {
+        const track = {readyState:'live', stop() { this.readyState = 'ended'; }};
+        window.testMic = {getTracks:()=>[track], getAudioTracks:()=>[track]};
+        return window.testMic;
+      };
+    }""")
     field = page.locator("#message")
     field.fill("My draft")
     page.get_by_role("button", name="Dictate question").click()
@@ -137,6 +155,24 @@ def test_dictation_records_retries_and_inserts_without_sending(dictation_page, t
     assert field.input_value() == "Still editing Welche Studien?"
     assert page.evaluate("window.testMic.getTracks()[0].readyState") == "ended"
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize('sample_rate', [16000, 44100, 48000])
+def test_real_audio_worklet_resamples_flushes_and_stops(dictation_page, sample_rate):
+    source = (Path(__file__).resolve().parents[1] / 'assets/workspace/dictation-audio.mjs').read_text()
+    result = dictation_page.evaluate("""({source, sampleRate}) => {
+      let Processor; const packets = [];
+      class Base { constructor() { this.port = {postMessage: value => packets.push(value)}; } }
+      new Function('AudioWorkletProcessor', 'registerProcessor', 'sampleRate', source)(
+        Base, (_, cls) => Processor = cls, sampleRate);
+      const node = new Processor();
+      node.process([[new Float32Array(sampleRate / 2).fill(0.5)]]);
+      node.port.onmessage({data:'finish'}); node.finish();
+      const frames = packets.filter(p => p !== 'end').flatMap(p => Array.from(p));
+      return {frames:frames.length, first:frames[0], last:frames.at(-1),
+              ends:packets.filter(p => p === 'end').length, stopped:node.process([[]]) === false};
+    }""", {'source':source, 'sampleRate':sample_rate})
+    assert result == dict(frames=8000,first=16384,last=16384,ends=1,stopped=True)
 
 
 def test_send_button_stays_fixed_as_draft_grows(dictation_page):

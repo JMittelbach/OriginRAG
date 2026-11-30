@@ -238,6 +238,7 @@ def resolved_search_plan(request: WebSearch, message: str, response: str) -> Web
 
 
 def resolve_journal(journal: str, records: list) -> dict | None:
-    key = lambda text: " ".join(re.findall(r"\w+", text.casefold()))
+    def key(text):
+        return " ".join(re.findall(r"\w+", text.casefold()))
     exact = [record for record in records if key(record.get("title", "")) == key(journal)]
     return exact[0] if len(exact) == 1 else None

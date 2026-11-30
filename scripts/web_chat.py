@@ -287,8 +287,13 @@ class WebChatApp:
 
         with cancellable_lock(session_lock):
             settings = merge_settings(self.settings, settings_update)
-            saved_turns = [turn for turn in read_session_turns(target_session) if turn.get("task") != "conversation"]
+            visible_turns = [turn for turn in read_session_turns(target_session) if turn.get("task") != "conversation"]
+            saved_turns = [turn for turn in visible_turns if turn.get('task') not in {'general_chat', 'chat_history'}]
             if settings.task == "auto":
+                dialogue = self.dialogue_turn(target_session, clean_message, settings, visible_turns,
+                                              progress_callback, started_at)
+                if dialogue is not None:
+                    return dialogue
                 external = self.discover_in_chat(target_session, clean_message, settings,
                                                 saved_turns, progress_callback, started_at)
                 if external is not None:
@@ -368,7 +373,8 @@ class WebChatApp:
                         paper_id = next((p["paper_id"] for p in catalogue
                                          if p["paper_id"] == recent and p.get("searchable")), None)
                     last = saved_turns[-1] if saved_turns else {}
-                    continuation = refers_to_paper(clean_message)
+                    from originrag.discovery.reading import metadata_request
+                    continuation = refers_to_paper(clean_message) or metadata_request(clean_message)
                     if not continuation and last.get("task") == "paper_discussion":
                         recent_context, _ = history_turns(saved_turns, last.get("paper_id"), clean_message, limit=4)
                         continuation = any(follows_paper_topic(clean_message, turn.get("user", ""),
@@ -393,6 +399,19 @@ class WebChatApp:
                                 by_id = {row["paper_id"]: row for row in catalogue}
                                 matches = [by_id[row["paper_id"]] for row in sources if row.get("paper_id") in by_id]
             if paper_id:
+                from originrag.discovery.reading import metadata_request, linked_titles
+                from originrag.retrieval.paper_lookup import exact_title_request
+                paper = next((p for p in catalogue if p['paper_id'] == paper_id), None)
+                if paper and (metadata_request(clean_message) or exact_title_request(clean_message, paper.get('title', ''))):
+                    prior = saved_turn_result(saved_turns[-1], target_session) if saved_turns else {}
+                    choices = reading_choices or (prior.get('reading_choices') if prior.get('paper_id') == paper_id else None)
+                    answer = (linked_titles([paper]) + '\n\nDOI: ' + paper['doi'] if paper.get('doi') else
+                              paper['title'] + '\n\nNo DOI is recorded in the library metadata.')
+                    result = self.save_discovery_turn(target_session, clean_message, dict(
+                        task='paper_discussion', paper_id=paper_id, answer=answer, sources=[paper], source_scope='metadata',
+                        **({'reading_choices': choices} if choices else {})), started_at)
+                    self.finish_attachment(target_session, settings_update)
+                    return result
                 if not reading_choices and saved_turns and saved_turns[-1].get("paper_id") == paper_id:
                     reading_choices = saved_turn_result(saved_turns[-1], target_session).get("reading_choices")
                 discussion_options = {"reading_choices": reading_choices} if reading_choices else {}
@@ -624,6 +643,80 @@ class WebChatApp:
             if not courtesy:
                 self.finish_attachment(target_session, settings_update)
             return public_result
+
+    def dialogue_turn(self, session, message, settings, turns, progress, started):
+        from originrag.analysis.dialogue import help_request, discussed_papers_request, general_request, general_prompt
+        from originrag.analysis.chat_commands import starts_new_topic
+        if help_request(message):
+            return self.save_discovery_turn(session, message, dict(task='general_chat', sources=[],
+                source_scope='help', answer='Ask about your papers, choose one to read together, or ask me to find papers online. '
+                'You can also ask for a general explanation or help rewriting a sentence.'), started)
+        if discussed_papers_request(message):
+            ids = list(dict.fromkeys(t['paper_id'] for t in turns
+                                     if t.get('task') == 'paper_discussion' and t.get('paper_id')))
+            papers = REPO_ROOT / settings.papers
+            catalogue = library_catalog(str(papers.with_name('paper_registry.tsv')), str(papers),
+                                        chunks_dir=str(REPO_ROOT / settings.chunks_dir), for_chat=True)
+            by_id = {p['paper_id']: p for p in catalogue}
+            selected = [by_id[key] for key in ids if key in by_id]
+            from originrag.discovery.reading import linked_titles
+            external = []
+            seen = {normalize_doi(str(p.get('doi') or '')) for p in selected}
+            web_turns = [t for t in turns if t.get('task') == 'web_discovery']
+            for turn in web_turns[-64:]:
+                result = saved_turn_result(turn, session)
+                active = set(result.get('selected_external_dois') or [])
+                for paper in result.get('external_papers') or []:
+                    if paper.get('doi') in active and paper['doi'] not in seen:
+                        external.append(paper)
+                        seen.add(paper['doi'])
+            lines = ['- ' + linked_titles([p]) if p.get('doi') else '- ' + re.sub(r'([\\`*_\[\]<>])', r'\\\1', p['title'])
+                     for p in selected]
+            if external:
+                lines.extend('- ' + linked_titles([p]) for p in external)
+            answer = ('Papers discussed in this chat:\n\n' + '\n'.join(lines) if lines else
+                      'We have not discussed a selected paper in this chat yet. Choose a title or a paper from a search result.')
+            if len(web_turns) > 64:
+                answer += '\n\nThis overview includes the latest 64 web-search and web-paper discussion turns; older messages remain in your chat.'
+            return self.save_discovery_turn(session, message, dict(task='chat_history', answer=answer,
+                sources=selected, source_scope='chat_history'), started)
+        previous_general = bool(turns and turns[-1].get('task') == 'general_chat')
+        if not general_request(message, previous_general=previous_general):
+            return None
+        history = []
+        history_available = 0
+        prompt_message = message
+        if previous_general and not starts_new_topic(message):
+            for turn in reversed(turns):
+                if turn.get('task') != 'general_chat':
+                    break
+                history_available += 1
+                if history_available > 32:
+                    continue
+                previous = saved_turn_result(turn, session)
+                if history_available == 1 and previous.get('discussion_failed') and re.fullmatch(
+                    r'(?:please |bitte )?(?:retry|try again|nochmal|erneut versuchen)', controls(message)):
+                    prompt_message = previous.get('retry_question') or turn.get('user') or message
+                history.append((previous.get('retry_question') or turn.get('user', ''),
+                                '' if previous.get('discussion_failed') else previous.get('answer', '')))
+            history.reverse()
+        with manager_for(REPO_ROOT).session() as runtime:
+            model = (runtime or {}).get('model') or settings.answer_model
+            window = ask_corpus.effective_model_context(settings, model=model)
+            prompt_window = min(16384, window)
+            reserve = min(1200, max(192, window // 4))
+            prompt, compacted = general_prompt(prompt_message, history, prompt_window, reserve)
+            compacted = compacted or history_available > len(history)
+            if progress:
+                progress('Writing a reply')
+            reply = ask_corpus.generate_answer_with_backend(prompt, backend=settings.backend, model=model,
+                num_ctx=window, num_predict=reserve, timeout=90).llm_result
+        checkpoint()
+        failed = bool(reply.error or not (reply.answer or '').strip())
+        answer = ('I could not finish that reply. Your conversation is saved; please retry.' if failed else reply.answer.strip())
+        return self.save_discovery_turn(session, message, dict(task='general_chat', answer=answer, sources=[],
+            source_scope='general_knowledge', history_compacted=compacted, discussion_failed=failed,
+            **({'retry_question': prompt_message} if failed else {})), started)
 
     def discovery_completion(self, settings, prompt, schema, *, num_predict=700, num_ctx=8192):
         from originrag.model_runtime import manager_for
@@ -8503,7 +8596,22 @@ INDEX_HTML = r"""<!doctype html>
 
     function resultMeta(data) {
       const box = document.createElement("div");
-      if (data.task === "web_discovery") return box;
+      if (data.task === "general_chat" || data.task === "chat_history") {
+        if (data.source_scope === "general_knowledge") {
+          const note = document.createElement('small');
+          note.className = 'muted'; note.textContent = 'General reply · no library search';
+          if (data.history_compacted) note.append(' · Earlier messages shortened for context; full chat saved');
+          box.append(note);
+        }
+        return box;
+      }
+      if (data.task === "web_discovery") {
+        if (data.history_compacted) {
+          const note = document.createElement('small'); note.className = 'muted';
+          note.textContent = 'Earlier messages shortened for context; full chat saved'; box.append(note);
+        }
+        return box;
+      }
       if (data.task === "paper_discussion") {
         const link = document.createElement("a");
         link.href = "/reader?paper_id=" + encodeURIComponent(data.paper_id);
@@ -8511,6 +8619,7 @@ INDEX_HTML = r"""<!doctype html>
         link.rel = 'noopener noreferrer';
         link.textContent = "Open paper ↗";
         box.append(link);
+        if (data.context_info?.source_scope === 'overview') box.append(' · Overview from selected passages');
         if (data.history_compacted) box.append(" · Earlier messages shortened for context; full chat saved");
         if (data.design_passages?.length) {
           const details = document.createElement("details");

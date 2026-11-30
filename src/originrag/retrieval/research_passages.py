@@ -1,12 +1,31 @@
 """Short, attributable extracts from the actual retrieval window, not generated claims."""
 
 import re
+import unicodedata
 from itertools import zip_longest
 
 from originrag.analysis.evidence_pack_grading import question_relevance_terms
 from originrag.retrieval.chunk_quality import REFERENCE_HEADING, reference_like_passage
 from originrag.retrieval.keyword import normalize_text
 from originrag.retrieval.report_scope import report_question_body
+
+
+_PUBLISHING_TEXT = re.compile(
+    r'\b(?:peer review information|publisher[’\']?s note|reprints and permissions|'
+    r'competing interests|author contributions|acknowledg[e]?ments|'
+    r'creative commons attribution|correspondence and requests for materials)\b', re.I)
+
+
+def passage_query_terms(question):
+    terms = set(question_relevance_terms(question, include_short_identifiers=True))
+    terms -= set('new newest latest recent recently published publication journal journals paper papers '
+                 'neue neuen neueste neuste aktuell aktuelle zeig zeigen geben bitte'.split())
+    # A venue clause locates a report; it is not scientific support inside an excerpt.
+    from originrag.retrieval.paper_lookup import citation_lookup
+    lookup = citation_lookup(question)
+    if lookup:
+        terms -= set(normalize_text(lookup.venue).split())
+    return terms
 
 
 def report_queries(question, doi=None):
@@ -69,8 +88,11 @@ def report_author(question):
 
 
 def reading_passages(question, chunks, limit=3, *, count_conflicts=()):
+    def identifier_text(text):
+        return re.sub('[‐‑–−]', '-', unicodedata.normalize('NFKC', text))
     query = re.sub(r"(?:https?://(?:dx\.)?doi\.org/|\bdoi:?\s*)?10\.\d{4,9}/\S+", "", question, flags=re.I)
-    terms = set(question_relevance_terms(query, include_short_identifiers=True))
+    terms = passage_query_terms(query)
+    identifiers = re.findall(r'\b(?=[\w-]*\d)[A-Za-z][\w-]*\b', identifier_text(query))
     methods = bool(re.search(r"\b(?:methods?|measured|groups|participants|methode\w*|gemessen|gruppen)\b", query, re.I))
     candidates = []
     for chunk in chunks:
@@ -93,11 +115,16 @@ def reading_passages(question, chunks, limit=3, *, count_conflicts=()):
                 continue
             if re.match(r"(?:research article|original article|copyright|open access|received:|editor:)\b", sentence, re.I):
                 continue
+            if _PUBLISHING_TEXT.search(sentence) or reference_like_passage(sentence):
+                continue
             matched = terms.intersection(normalize_text(sentence).split())
             normalized = sentence.casefold().replace("‑", "-").replace("‐", "-")
             direct = any(chunk["evidence_id"] in c["evidence_ids"]
                          and re.search(r"\b" + re.escape(c["source"]) + r"\b", normalized)
                          for c in count_conflicts)
+            if identifiers and not direct and not any(re.search(
+                r'(?<!\w)' + re.escape(term) + r'(?!\w)', identifier_text(sentence), re.I) for term in identifiers):
+                continue
             if matched or direct:
                 section_bonus = int(methods and chunk.get("section") in {"abstract", "methods"})
                 candidates.append(((direct, len(matched) + section_bonus), chunk, sentence))

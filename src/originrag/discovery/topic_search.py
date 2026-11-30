@@ -116,8 +116,9 @@ def search_topic(query: str, *, since: str = "", order: str = "relevance", kind:
 def topic_in_metadata(query: str, text: str) -> bool:
     """Conservative keyword check, not a full-text relevance judgement."""
     stop = set("a an the in on at of for to and or with about research study studies paper papers methods method using use that which are is zu zur zum über und der die das ein eine von mit".split())
-    words = lambda value: {word[:-1] if len(word) > 4 and word.endswith('s') else word
-                           for word in re.findall(r"[^\W_]+", value.casefold()) if word not in stop}
+    def words(value):
+        return {word[:-1] if len(word) > 4 and word.endswith('s') else word
+                for word in re.findall(r"[^\W_]+", value.casefold()) if word not in stop}
     # Exclusion and disjunction queries need semantic review; do not treat them as AND.
     if re.search(r"\b(?:not|without|except|exclude|excluding|or|nicht|ohne|oder)\b", query, re.I):
         return True

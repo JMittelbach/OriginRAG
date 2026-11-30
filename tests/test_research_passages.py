@@ -74,6 +74,33 @@ def test_front_page_affiliations_are_not_presented_as_findings():
     assert reading_passages("What was the calibration error?", [r]) == [(r, quote)]
 
 
+def test_venue_and_publishing_boilerplate_cannot_supply_scientific_support():
+    rows = [chunk(1, 'Peer review information Nature Communications thanks the anonymous reviewers for their comments.',
+                  journal='Nature Communications'),
+            chunk(2, 'The authors report new trends in tree growth in this region.', journal='Nature Communications'),
+            chunk(3, 'Wang, “Multilingual Translation for Classification,” Nature Communications 14, no.', journal='Advanced Science')]
+    assert not reading_passages('geb mir das neue ABC2X paper aus nature comm', rows)
+    assert not reading_passages('Which reviewers discussed this work in Nature Communications?', rows[:1])
+
+
+def test_identifier_must_be_in_support_not_just_title_and_numbers_are_preserved():
+    bad = chunk(1, 'The study reported a significant association with infection severity.', title='ABC2X functions')
+    good = chunk(2, 'ABC2X expression was associated with infection severity in the adjusted analysis.')
+    assert reading_passages('Was ABC2X associated with infection severity?', [bad, good]) == [(good, good['text'])]
+    assert not reading_passages('Was ABC3X associated with infection severity?', [good])
+
+
+def test_identifier_typography_is_not_an_identifier_mismatch():
+    row=chunk(1,'The ABC‑2X locus was associated with the response in this experiment.')
+    assert reading_passages('Was ABC-2X associated with the response?', [row]) == [(row,row['text'])]
+    assert not reading_passages('Was ABC-3X associated with the response?', [row])
+
+
+def test_journal_name_does_not_erase_a_scientific_topic_term():
+    row=chunk(1,'Robotics improved the assembly performance in this experiment.',journal='Robotics Journal')
+    assert reading_passages('What happened with robotics?', [row]) == [(row,row['text'])]
+
+
 def test_singular_author_scope_is_not_a_comparison():
     assert report_author("Did the imaging paper by Kim-Liu et al. study adults or children?") == ("Kim-Liu", "")
     assert report_author("Welche Methode hat die Studie von Müller et al. 2020 verwendet?") == ("Müller", "2020")
