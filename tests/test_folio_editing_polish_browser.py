@@ -297,7 +297,7 @@ def test_format_painter_waits_until_keyboard_selection_is_complete(folio_browser
     expect(painter).to_have_attribute('aria-pressed', 'true')
     for _ in range(len('Keyboard destination') - 1):
         page.keyboard.press('ArrowRight')
-    page.wait_for_function("getSelection().toString() === 'Keyboard destination'")
+    page.wait_for_function("() => getSelection().toString() === 'Keyboard destination'")
     page.keyboard.up('Shift')
     expect(editor.locator('p strong').last).to_have_text('Keyboard destination')
     expect(painter).to_have_attribute('aria-pressed', 'false')

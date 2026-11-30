@@ -1,5 +1,7 @@
 """Paragraph indents survive actual OOXML, not just Folio's embedded snapshot."""
 
+import io
+
 import pytest
 
 from originrag.folio import paragraph, validate_content
@@ -66,3 +68,24 @@ def test_unsupported_character_indents_and_out_of_range_values_are_reported():
     assert imported['content']['content'][0]['attrs']['indent'] == 8
     assert any('character-unit' in w for w in warnings)
     assert any('indent' in w and 'limit' in w for w in warnings)
+
+
+@pytest.mark.parametrize('first', [-18.25, 0, 21.5])
+def test_independent_docx_reader_and_writer_preserve_indent_values(first):
+    docx = pytest.importorskip('docx')
+    from docx.shared import Pt
+
+    node = paragraph('An independent DOCX check')
+    node['attrs'] = {'indentLeft': 12.75, 'indentRight': 18.5, 'firstLineIndent': first}
+    external = docx.Document(io.BytesIO(without_snapshot(exported(node))))
+    formatting = external.paragraphs[0].paragraph_format
+    assert formatting.left_indent.pt == 12.75
+    assert formatting.right_indent.pt == 18.5
+    assert formatting.first_line_indent.pt == first
+    formatting.left_indent = Pt(-9.5)
+    formatting.first_line_indent = Pt(-12.75)
+    result = io.BytesIO()
+    external.save(result)
+    imported, _ = import_docx(result.getvalue())
+    assert imported['content']['content'][0]['attrs'] == {
+        'indentLeft': -9.5, 'indentRight': 18.5, 'firstLineIndent': -12.75}

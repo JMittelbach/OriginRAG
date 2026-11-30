@@ -74,7 +74,7 @@ def test_picture_dimensions_alt_caption_and_undo_survive_reload(folio_browser):
     page.get_by_role('tab', name='Picture', exact=True).click()
     page.get_by_role('button', name='Remove picture', exact=True).click()
     expect(picture).to_have_count(0)
-    page.get_by_role('button', name='Undo', exact=True).click()
+    page.get_by_role('button', name='Quick undo', exact=True).click()
     expect(picture).to_have_count(1)
     expect(page.locator('#folioSaveStatus')).to_have_text('Saved')
 

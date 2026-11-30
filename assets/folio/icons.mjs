@@ -1,9 +1,14 @@
 const NS = 'http://www.w3.org/2000/svg';
 const paths = {
+  paste: ['M8 4H4v17h13V4h-4', 'M8 3h5v4H8z', 'M12 12h9v11h-9z'],
+  cut: ['M9 14 18 3M9 10l9 11', 'M5 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6M5 16a3 3 0 1 0 0 6 3 3 0 0 0 0-6'],
+  styles: ['M3 3h17v13H3z', 'm9 20 8-10 4 3-8 9-5 1z', 'M6 12 9 6l3 6M7 10h4'],
   paint: ['M5 3h14v7H5z', 'M8 10v4h5v7h4v-9h-5v-2'],
   growFont: ['M3 20 8 6l5 14M5 15h6', 'M18 4v8M14 8h8'],
   shrinkFont: ['M3 20 8 6l5 14M5 15h6', 'M15 8h7'],
   document: ['M5 3h10l4 4v14H5z', 'M15 3v5h4', 'M8 12h8M8 15h8M8 18h5'],
+  cover: ['M5 3h10l4 4v14H5z', 'M15 3v5h4', 'M8 9h4M8 12h8M8 15h8M8 18h5'],
+  blank: ['M5 3h10l4 4v14H5z', 'M15 3v5h4'],
   new: ['M5 3h10l4 4v6M5 3v18h7', 'M15 3v5h4', 'M18 15v6M15 18h6'],
   save: ['M4 3h14l3 3v15H3V3z', 'M7 3v6h10V3M7 21v-8h10v8'],
   saveAs: ['M4 3h14l3 3v6M3 3v18h9M7 3v6h10V3M7 21v-8h5', 'm14 18 5-5 3 3-5 5-4 1z'],
@@ -25,6 +30,10 @@ const paths = {
   rule: ['M3 12h18'],
   comment: ['M3 4h18v13H9l-5 4v-4H3z', 'M7 8h10M7 12h7'],
   addComment: ['M3 4h18v13H9l-5 4v-4H3z', 'M12 7v7M8.5 10.5h7'],
+  deleteComment: ['M3 4h18v13H9l-5 4v-4H3z', 'm8 7 7 7m0-7-7 7'],
+  resolveComment: ['M3 4h18v13H9l-5 4v-4H3z', 'm7 10 3 3 7-6'],
+  previousComment: ['M3 4h18v13H9l-5 4v-4H3z', 'M17 10H7m4-4-4 4 4 4'],
+  nextComment: ['M3 4h18v13H9l-5 4v-4H3z', 'M7 10h10m-4-4 4 4-4 4'],
   find: ['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14', 'm15 15 6 6'],
   outline: ['M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01'],
   closeSidebar: ['M3 4h18v16H3zM15 4v16', 'm6 9 5 6m0-6-5 6'],
@@ -69,8 +78,11 @@ const letters = {
   underline: ['U', {line: true}], strike: ['S', {strike: true}],
   subscript: ['x₂', {}], superscript: ['x²', {}], numbers: ['1≡', {}],
   symbol: ['Ω', {}], case: ['Aa', {size: '15'}], zoom: ['1:1', {size: '12'}],
+  textColor: ['A', {size: '20'}],
 };
 const controls = {
+  Paste: ['paste', 'Paste'], Cut: ['cut', 'Cut'], Copy: ['copy', 'Copy'],
+  'Styles pane': ['styles', 'Styles pane'],
   'Format painter': ['paint', 'Format painter'],
   'Increase font size': ['growFont', 'Grow font'], 'Decrease font size': ['shrinkFont', 'Shrink font'],
   'Show paragraph marks': ['paragraph', 'Paragraph marks'],
@@ -90,8 +102,9 @@ const controls = {
   'Increase indent': ['indent', 'Increase indent'], 'Decrease indent': ['outdent', 'Decrease indent'],
   'Find and replace': ['find', 'Find / replace'], 'Document outline': ['outline', 'Navigation'],
   'Page break': ['pageBreak', 'Page break'], 'Horizontal line': ['rule', 'Horizontal line'],
+  'Cover page': ['cover', 'Cover page'], 'Blank page': ['blank', 'Blank page'],
   'Insert table': ['table', 'Table'], 'Insert image': ['image', 'Pictures'],
-  'Insert link': ['link', 'Link'], 'Insert date': ['calendar', 'Date'],
+  'Insert link': ['link', 'Link'], 'Insert date': ['calendar', 'Date & time'],
   'Picture size and description': ['size', 'Size & description'],
   'Insert picture caption': ['caption', 'Caption'], 'Insert table caption': ['caption', 'Caption'],
   'Insert caption': ['caption', 'Insert caption'], 'Remove picture': ['delete', 'Remove picture'],
@@ -106,6 +119,9 @@ const controls = {
   'Toggle header row': ['header', 'Header row'], 'Toggle header column': ['header', 'Header column'],
   'Clear cell shading': ['shade', 'Clear shading'],
   'Add comment': ['addComment', 'New comment'], Comments: ['comment', 'Comments'],
+  'Show comments': ['comment', 'Show comments'],
+  'Delete selected comment': ['deleteComment', 'Delete'], 'Resolve selected comment': ['resolveComment', 'Resolve'],
+  'Previous comment': ['previousComment', 'Previous'], 'Next comment': ['nextComment', 'Next'],
   'Word count': ['count', 'Word count'], 'Toggle spell check': ['spelling', 'Spelling'],
   'Close sidebar': ['closeSidebar', 'Close sidebar'], '100% zoom': ['zoom', '100%'],
   'Fit page width': ['fit', 'Page width'], 'Focus mode': ['focus', 'Focus'],
@@ -123,8 +139,8 @@ const controls = {
   Bookmark: ['bookmark', 'Bookmark'], 'Insert bookmark': ['bookmark', 'Bookmark'],
   'Cross-reference': ['crossref', 'Cross-reference'], 'Insert cross-reference': ['crossref', 'Cross-reference'],
 };
-const compact = new Set(['Undo', 'Redo', 'Bold', 'Italic', 'Underline', 'Strikethrough', 'Subscript', 'Superscript', 'Clear formatting', 'Align left', 'Align center', 'Align right', 'Align justify', 'Bulleted list', 'Numbered list', 'Increase indent', 'Decrease indent', 'Change case', 'Increase font size', 'Decrease font size', 'Show paragraph marks']);
-const accent = new Set(['table', 'image', 'calendar', 'comment', 'addComment', 'caption', 'header', 'bookmark', 'design', 'pen', 'highlighter']);
+const compact = new Set(['Cut', 'Copy', 'Format painter', 'Undo', 'Redo', 'Bold', 'Italic', 'Underline', 'Strikethrough', 'Subscript', 'Superscript', 'Clear formatting', 'Align left', 'Align center', 'Align right', 'Align justify', 'Bulleted list', 'Numbered list', 'Increase indent', 'Decrease indent', 'Change case', 'Increase font size', 'Decrease font size', 'Show paragraph marks']);
+const accent = new Set(['table', 'image', 'calendar', 'comment', 'addComment', 'caption', 'header', 'bookmark', 'design', 'pen', 'highlighter', 'paste', 'styles']);
 
 function svgElement(tag, attributes = {}) {
   const element = document.createElementNS(NS, tag);

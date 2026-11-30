@@ -445,6 +445,12 @@ export function createFolioEditor(element, content, callbacks = {}) {
     editorProps: {
       attributes: {role: 'textbox', 'aria-label': 'Document content', 'aria-multiline': 'true', spellcheck: 'true', tabindex: '0'},
       handleClickOn(view, _pos, node, nodePos, event, direct) {
+        if (direct && node.isTextblock && event.button === 0 && event.detail === 1 &&
+            !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.target.closest('td, th')) {
+          view.dispatch(view.state.tr.setSelection(Selection.near(view.state.doc.resolve(_pos))));
+          view.focus();
+          return true;
+        }
         if (!direct || !['image', 'shape'].includes(node.type.name) || event.button !== 0) return false;
         view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, nodePos)));
         view.focus();

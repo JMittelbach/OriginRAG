@@ -301,7 +301,7 @@ class WebChatApp:
             from originrag.paper_discussion import mentioned_papers, refers_to_paper, unresolved_report_reference, wants_corpus
             from originrag.retrieval.paper_lookup import citation_candidates, citation_lookup, excludes_venue
             from originrag.retrieval.quick_list import more_list_request, named_catalogue_request, paper_list_request
-            from originrag.analysis.conversation_memory import follows_paper_topic, history_turns, returning_paper_id, returning_to_paper
+            from originrag.analysis.conversation_memory import follows_paper_topic, history_turns, returning_paper_id, returning_to_paper, returning_to_list
             from originrag.analysis.chat_commands import acknowledgement, discussion_number, named_reading_choice, paper_choice_only, list_recency, locate_paper_request, starts_new_topic
 
             attachment = settings_update.get("_discussion_id")
@@ -350,7 +350,14 @@ class WebChatApp:
                                                         p.get("category") == settings.category)) if lookup
                            else mentioned_papers(clean_message, catalogue))
                 if returning and not attachment:
-                    recent = returning_paper_id(clean_message, saved_turns, catalogue)
+                    if returning_to_list(clean_message):
+                        for turn in reversed(saved_turns[-64:]):
+                            prior = saved_turn_result(turn, target_session)
+                            if prior.get('reading_choices') or turn.get('task') == 'sources':
+                                reading_choices = prior.get('reading_choices') or prior.get('sources') or []
+                                break
+                    recent = returning_paper_id(clean_message, saved_turns, catalogue,
+                                                list_choices=reading_choices or ())
                     matches = [row for row in catalogue if row['paper_id'] == recent]
                     selection_missing = not matches
                     summary_selection = question_number = recency = None

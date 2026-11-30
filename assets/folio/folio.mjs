@@ -1,12 +1,14 @@
 import { requestJSON } from "../workspace/request.mjs";
 import {addDialogClose} from '../workspace/dialog-close.mjs';
 import { createFolioEditor, safeLink, collectFolioNotes, folioSearchState, closeHistory, selectedParagraphs } from "./editor.mjs";
-import {captureFormatting, applyFormatting, fontSizePoints, applyFontSize} from './editing-tools.mjs';
+import {captureFormatting, applyFormatting, fontSizePoints, applyFontSize, clearTextFormatting, changeTextCase} from './editing-tools.mjs';
 import {installFormatTools} from './format-pane.mjs';
 import { icon, decorateRibbon } from './icons.mjs';
 import { openDrawing, drawingIcon } from './drawing.mjs';
 import { STYLE_SETS, applyStyleSet, documentHeadings, updateContents, insertCrossReference } from './document-tools.mjs';
 import { FILE_FORMATS, localFilename, hasSavePicker, chooseSaveFile, writeLocalFile } from './file-save.mjs';
+import {QUICK_STYLES, applyQuickStyle} from './quick-styles.mjs';
+import {paragraphValues, applyParagraphAttributes} from './paragraph-format.mjs';
 const app = document.getElementById("folioApp");
 const noticeElement = document.getElementById("folioNotice");
 const state = { doc: null, editor: null, version: 0, saved: 0, saving: null, copying: false, paused: false, timer: null, tab: "Home", sidebar: "", zoom: 100, list: [], viewTimer: null };
@@ -16,6 +18,7 @@ const bookmarks = new Set();
 let formatBrush = null, repeatFormatBrush = false, findRefresh = null, findReselect = null, paragraphMarks = false, formatTools = null;
 const wordTotals = new WeakMap();
 let countTimer;
+let activeCommentId = null;
 function rememberSelection() {
   const saved = {editor: state.editor, bookmark: state.editor.state.selection.getBookmark()};
   bookmarks.add(saved);
@@ -470,7 +473,57 @@ function ribbonKeyboard(event) {
   } else target = controls[(current + direction + controls.length) % controls.length];
   target.focus();
 }
+async function clipboardAction(action) {
+  const editor = state.editor;
+  editor.view.focus();
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+  if (action !== 'paste') {
+    if (editor.state.selection.empty) return;
+    if (!document.execCommand(action)) throw new Error(`Use ${shortcut}${action === 'cut' ? 'X' : 'C'} to ${action} the selection.`);
+    notice('');
+    return;
+  }
+  const saved = rememberSelection(), original = editor.state.doc;
+  try {
+    let html = '', text = '', picture;
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        const item = items.find(item => item.types.includes('text/html')) || items.find(item => item.types.includes('text/plain')) || items[0];
+        if (item?.types.includes('text/html')) html = await (await item.getType('text/html')).text();
+        else if (item?.types.includes('text/plain')) text = await (await item.getType('text/plain')).text();
+        else if (item?.types.includes('image/png')) picture = await item.getType('image/png');
+      } else if (navigator.clipboard?.readText) text = await navigator.clipboard.readText();
+      else throw new Error('Clipboard unavailable');
+    } catch { throw new Error(`Use ${shortcut}V to paste. Your browser did not allow clipboard access.`); }
+    if (!html && !text && !picture) throw new Error('The clipboard has no text or supported image to paste.');
+    if (html.length + text.length > 1000000) throw new Error('This clipboard item is too large. Paste a smaller selection.');
+    if (state.editor !== editor || editor.isDestroyed || !editor.state.doc.eq(original)) throw new Error('The document changed while reading the clipboard. Please paste again.');
+    restoreSelection(saved);
+    if (html) editor.view.pasteHTML(html);
+    else if (text) editor.view.pasteText(text);
+    else await insertImage(new File([picture], 'Clipboard.png', {type: 'image/png'}));
+    editor.view.focus(); notice('');
+  } finally { bookmarks.delete(saved); }
+}
+function styleButtons() {
+  return QUICK_STYLES.map(style => {
+    const button = btn(style.name, () => applyQuickStyle(state.editor, style), `folio-style folio-style-${style.id}`);
+    button.dataset.style = style.id;
+    if (style.level !== undefined) button.dataset.heading = style.level;
+    return button;
+  });
+}
+function colorControl(input, symbol) {
+  const label = el('label', undefined, 'folio-color-control');
+  label.title = input.title;
+  label.append(icon(symbol), input);
+  label.style.setProperty('--folio-swatch', input.value);
+  input.addEventListener('input', () => label.style.setProperty('--folio-swatch', input.value));
+  return label;
+}
 function renderEditor() {
+  activeCommentId = null;
   app.replaceChildren();
   app.className = "folio-workbench";
   const titlebar = el("div", void 0, "folio-titlebar");
@@ -548,7 +601,7 @@ function renderEditor() {
   sidebar.id = "folioSidebar";
   sidebar.hidden = true;
   sidebar.addEventListener('keydown', event => {
-    if (!event.isComposing && event.key === 'Escape' && ['find', 'format'].includes(state.sidebar)) {
+    if (!event.isComposing && event.key === 'Escape' && ['find', 'format', 'styles'].includes(state.sidebar)) {
       event.preventDefault(); event.stopPropagation(); showSidebar(''); state.editor.view.focus();
     }
   });
@@ -575,6 +628,14 @@ function renderEditor() {
   statusbar.append(zoom);
   app.append(statusbar);
   state.editor = createFolioEditor(editorHost, state.doc.content, { onUpdate: changed, onTransaction: editorTransaction, onImage: (file) => insertImage(file).catch((error) => notice(error.message, true)), onError: message => notice(message, true) });
+  editorHost.addEventListener('keydown', event => {
+    if (event.isComposing || event.key !== 'F3' || !event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    const {selection, doc} = state.editor.state;
+    if (selection.empty || selection.node) return;
+    event.preventDefault();
+    const text = selection.ranges.map(r => doc.textBetween(r.$from.pos, r.$to.pos, ' ')).join(' ');
+    changeTextCase(state.editor, text === text.toUpperCase() ? 'lower' : text === text.toLowerCase() ? 'words' : 'upper');
+  });
   const paintSelection = event => {
     if (event.isComposing || !formatBrush) return;
     if (event.type === 'keyup' && event.shiftKey) return;
@@ -631,7 +692,6 @@ function renderRibbon() {
   ribbon.dataset.tab = state.tab;
   const editor = () => state.editor;
   if (state.tab === "Home") {
-    ribbon.append(group("History", command("Undo", "undo", void 0, "↶"), command("Redo", "redo", void 0, "↷")));
     const painter = btn('Format painter', () => {
       formatBrush = formatBrush ? null : captureFormatting(state.editor);
       repeatFormatBrush = false;
@@ -647,7 +707,11 @@ function renderRibbon() {
       updateToolbar();
       notice('Format painter stays on. Select text in multiple places; Escape cancels.');
     });
-    ribbon.append(group('Clipboard', painter));
+    const clip = el('div', undefined, 'folio-clipboard');
+    const clipTools = el('div', undefined, 'folio-clipboard-tools');
+    clipTools.append(btn('Cut', () => clipboardAction('cut'), 'folio-tool'), btn('Copy', () => clipboardAction('copy'), 'folio-tool'), painter);
+    clip.append(btn('Paste', () => clipboardAction('paste'), 'folio-tool'), clipTools);
+    ribbon.append(group('Clipboard', clip));
     const font = select("Font family", [["Arial", "Arial"], ["Calibri", "Calibri"], ["Georgia", "Georgia"], ["Times New Roman", "Times New Roman"], ["Verdana", "Verdana"], ["Courier New", "Courier New"]], "Arial", (value) => editor().chain().focus().setFontFamily(value).run());
     font.id = "folioFont";
     const size = el('input'); size.type = 'number'; size.min = '6'; size.max = '96'; size.step = '0.5';
@@ -667,6 +731,15 @@ function renderRibbon() {
     fontRow.append(font, size, sizes,
       btn('Increase font size', () => applyFontSize(editor(), Math.min(96, fontSizePoints(editor()) + 1)), 'folio-tool'),
       btn('Decrease font size', () => applyFontSize(editor(), Math.max(6, fontSizePoints(editor()) - 1)), 'folio-tool'));
+    const casing = select('Change case', [['', 'Aa'], ['sentence', 'Sentence case'], ['lower', 'lowercase'],
+      ['upper', 'UPPERCASE'], ['words', 'Capitalize Each Word'], ['toggle', 'tOGGLE cASE']], '', mode => {
+      if (!mode) return;
+      if (editor().state.selection.empty) notice('Select the text to change its case.');
+      else { changeTextCase(editor(), mode); notice(''); }
+      casing.value = '';
+    });
+    casing.className = 'folio-case-control';
+    fontRow.append(casing, btn('Clear formatting', () => clearTextFormatting(editor()), 'folio-tool', 'A̸'));
     const marks = el("div", void 0, "folio-control-row");
     marks.append(command("Bold", "toggleBold", void 0, "B"), command("Italic", "toggleItalic", void 0, "I"), command("Underline", "toggleUnderline", void 0, "U"), command("Strikethrough", "toggleStrike", void 0, "S"), command("Subscript", "toggleSubscript", void 0, "x₂"), command("Superscript", "toggleSuperscript", void 0, "x²"));
     const color = el("input");
@@ -681,7 +754,7 @@ function renderRibbon() {
     highlight.setAttribute("aria-label", "Highlight color");
     highlight.title = "Highlight color";
     highlight.oninput = () => editor().chain().focus().setHighlight({ color: highlight.value }).run();
-    marks.append(color, highlight, command("Clear formatting", "unsetAllMarks", void 0, "A̸"));
+    marks.append(colorControl(highlight, 'highlighter'), colorControl(color, 'textColor'));
     fontControls.append(fontRow, marks);
     ribbon.append(group("Font", fontControls));
     const paragraph = el("div");
@@ -693,29 +766,39 @@ function renderRibbon() {
     }
     const lists = el("div", void 0, "folio-control-row");
     lists.append(command("Bulleted list", "toggleBulletList", void 0, "• ≡"), command("Numbered list", "toggleOrderedList", void 0, "1. ≡"), command("Decrease indent", "changeIndent", -1, "⇤"), command("Increase indent", "changeIndent", 1, "⇥"));
-    lists.append(select("Line spacing", [["1", "1.0"], ["1.15", "1.15"], ["1.5", "1.5"], ["2", "2.0"], ["2.5", "2.5"], ["3", "3.0"]], "1.5", (value) => editor().chain().focus().setParagraphSpacing(value).run()));
+    align.append(select("Line spacing", [["1", "1.0"], ["1.15", "1.15"], ["1.5", "1.5"], ["2", "2.0"], ["2.5", "2.5"], ["3", "3.0"]], "1.5", (value) => editor().chain().focus().setParagraphSpacing(value).run()));
     const marksButton = btn('Show paragraph marks', () => {
       paragraphMarks = !paragraphMarks; $('folioEditor').classList.toggle('folio-paragraph-marks', paragraphMarks);
     }, 'folio-tool'); marksButton.id = 'folioParagraphMarks'; lists.append(marksButton);
-    paragraph.append(align, lists, btn('Paragraph settings', paragraphDialog, 'folio-tool'));
-    ribbon.append(group("Paragraph", paragraph));
+    paragraph.className = 'folio-paragraph-controls';
+    paragraph.append(lists, align);
+    const paragraphGroup = group('Paragraph', paragraph);
+    paragraphGroup.append(btn('Paragraph settings', paragraphDialog, 'folio-dialog-launcher', '↘'));
+    ribbon.append(paragraphGroup);
     const styles = el("div", void 0, "folio-style-gallery");
-    for (const [level, name] of [[0, "Normal"], [1, "Heading 1"], [2, "Heading 2"], [3, "Heading 3"]]) {
-      const b = btn(name, () => {
-        const chain = editor().chain().focus();
-        level ? chain.setHeading({ level }).run() : chain.setParagraph().run();
-      }, `folio-style folio-style-${level}`);
-      b.dataset.heading = level;
-      styles.append(b);
-    }
-    ribbon.append(group("Styles", styles), group("Editing", btn("Find and replace", () => showSidebar("find"), "folio-tool", "⌕  Find"), btn("Document outline", () => showSidebar("outline"), "folio-tool", "☷  Outline")));
+    styles.setAttribute('aria-label', 'Quick styles');
+    styles.append(...styleButtons());
+    const gallery = el('div', undefined, 'folio-gallery-frame');
+    const galleryNav = el('div', undefined, 'folio-gallery-nav');
+    galleryNav.append(btn('Previous styles', () => styles.scrollBy({left: -260, behavior: 'smooth'}), '', '‹'),
+      btn('Next styles', () => styles.scrollBy({left: 260, behavior: 'smooth'}), '', '›'),
+      btn('All styles', () => showSidebar('styles'), '', '⌄'));
+    gallery.append(styles, galleryNav);
+    ribbon.append(group('Styles', gallery), group('Style tools', btn('Styles pane', () => showSidebar('styles'), 'folio-tool')),
+      group("Editing", btn("Find and replace", () => showSidebar("find"), "folio-tool", "⌕  Find"), btn("Document outline", () => showSidebar("outline"), "folio-tool", "☷  Outline")));
   } else if (state.tab === "File") {
     ribbon.append(group("Document", btn("New document", () => create(), "folio-tool", "＋ New"), btn("Import document", () => importInput.click(), "folio-tool", "↑ Import"), btn("Save document", flush, "folio-tool", "Save"), btn('Save as…', saveAsDialog, 'folio-tool'), btn("Save a copy", saveCopy, "folio-tool")));
     ribbon.append(group("Download", ...["docx", "html", "txt", "json"].map((format) => btn(`Download ${format === "txt" ? "text" : format.toUpperCase()}`, () => download(format), "folio-tool"))), group("Print & recovery", btn("Print or save PDF", printDocument, "folio-tool"), btn("Download recovery JSON", recovery, "folio-tool")));
   } else if (state.tab === "Insert") {
-    ribbon.append(group("Pages", command("Page break", "insertContent", { type: "pageBreak" }, "Page break"), command("Horizontal line", "setHorizontalRule", void 0, "Horizontal line")), group("Content", btn("Insert table", tableDialog, "folio-tool", "▦ Table"), btn("Insert image", imageDialog, "folio-tool", "▧ Image"), btn("Insert link", linkDialog, "folio-tool", "↗ Link"), btn("Insert date", () => editor().chain().focus().insertContent((/* @__PURE__ */ new Date()).toLocaleDateString()).run(), "folio-tool", "Date")), group("Table tools", command("Add row below", "addRowAfter", void 0, "＋ Row"), command("Add column after", "addColumnAfter", void 0, "＋ Column"), command("Delete row", "deleteRow", void 0, "− Row"), command("Delete column", "deleteColumn", void 0, "− Column"), command("Merge cells", "mergeCells", void 0, "Merge"), command("Split cell", "splitCell", void 0, "Split"), command("Delete table", "deleteTable", void 0, "Delete table")));
     const shapes = btn('Shapes', () => formatTools.shapes(shapes), 'folio-tool');
-    ribbon.append(group('Illustrations', shapes, btn('Insert drawing', drawingDialog, 'folio-tool')), group('Symbols', btn('Insert symbol', symbolDialog, 'folio-tool')));
+    ribbon.append(
+      group('Pages', btn('Cover page', coverPageDialog, 'folio-tool'), btn('Blank page', insertBlankPage, 'folio-tool'), command('Page break', 'insertContent', {type: 'pageBreak'})),
+      group('Tables', btn('Insert table', tableDialog, 'folio-tool')),
+      group('Illustrations', btn('Insert image', imageDialog, 'folio-tool'), shapes, btn('Insert drawing', drawingDialog, 'folio-tool')),
+      group('Links', btn('Insert link', linkDialog, 'folio-tool'), btn('Insert cross-reference', crossReferenceDialog, 'folio-tool')),
+      group('Comments', btn('Add comment', () => showSidebar('comments', true), 'folio-tool')),
+      group('Text', btn('Insert date', dateTimeDialog, 'folio-tool'), command('Horizontal line', 'setHorizontalRule')),
+      group('Symbols', btn('Insert symbol', symbolDialog, 'folio-tool')));
   } else if (state.tab === 'Draw') {
     const pens = el('div', undefined, 'folio-pen-gallery');
     for (const [label, initialTool, initialColour, initialWidth] of [
@@ -764,17 +847,37 @@ function renderRibbon() {
       group('Table style', command('Toggle header row', 'toggleHeaderRow', undefined, 'Header row'), command('Toggle header column', 'toggleHeaderColumn', undefined, 'Header column'), field('Cell shading', fill), btn('Clear cell shading', () => state.editor.chain().focus().setCellAttribute('backgroundColor', null).run(), 'folio-tool')),
       group('Table', btn('Insert table caption', () => captionDialog('table'), 'folio-tool', 'Caption'), command('Delete table', 'deleteTable')));
   } else if (state.tab === "Layout") {
-    ribbon.append(group("Page setup", field("Paper size", select("Paper size", [["a4", "A4"], ["letter", "US Letter"]], state.doc.page.size, (value) => pageSetting("size", value))), field("Orientation", select("Orientation", [["portrait", "Portrait"], ["landscape", "Landscape"]], state.doc.page.orientation, (value) => pageSetting("orientation", value))), field("Margins", select("Margins", [["normal", "Normal · 1 inch"], ["narrow", "Narrow · ½ inch"], ["wide", "Wide · 1½ inch"]], state.doc.page.margin, (value) => pageSetting("margin", value)))), group("Page flow", command("Page break", "insertContent", { type: "pageBreak" }, "Insert page break"), el("p", "A continuous writing canvas. Printed pages follow your paper settings.", "folio-ribbon-hint")));
+    const indents = el('div', undefined, 'folio-layout-fields');
+    indents.append(layoutParagraphControl('indentLeft', 'Left', 'cm'), layoutParagraphControl('indentRight', 'Right', 'cm'));
+    const spacing = el('div', undefined, 'folio-layout-fields');
+    spacing.append(layoutParagraphControl('spaceBefore', 'Before', 'pt'), layoutParagraphControl('spaceAfter', 'After', 'pt'));
+    ribbon.append(
+      group('Page setup',
+        field('Margins', select('Margins', [['normal', 'Normal · 1 inch'], ['narrow', 'Narrow · ½ inch'], ['wide', 'Wide · 1½ inch']], state.doc.page.margin, value => pageSetting('margin', value))),
+        field('Orientation', select('Orientation', [['portrait', 'Portrait'], ['landscape', 'Landscape']], state.doc.page.orientation, value => pageSetting('orientation', value))),
+        field('Paper size', select('Paper size', [['a4', 'A4'], ['letter', 'US Letter']], state.doc.page.size, value => pageSetting('size', value))),
+        command('Page break', 'insertContent', {type: 'pageBreak'})),
+      group('Indent', indents), group('Spacing', spacing),
+      group('Paragraph', btn('Paragraph spacing', paragraphDialog, 'folio-tool')));
   } else if (state.tab === "Review") {
-    ribbon.append(group("Review", btn("Add comment", () => showSidebar("comments", true), "folio-tool", "＋ Comment"), btn("Comments", () => showSidebar("comments"), "folio-tool"), btn("Find and replace", () => showSidebar("find"), "folio-tool")), group("Proofing", btn("Word count", wordCountDialog, "folio-tool"), btn("Toggle spell check", () => {
+    const spelling = btn('Toggle spell check', () => {
       const dom = editor().view.dom;
       dom.spellcheck = !dom.spellcheck;
       notice(`Browser spell check ${dom.spellcheck ? "enabled" : "disabled"}.`);
-    }, "folio-tool"), el("p", "Comments stay with the document and include selected text.", "folio-ribbon-hint")));
+    }, 'folio-tool');
+    spelling.title = 'Toggle browser spelling suggestions';
+    ribbon.append(
+      group('Proofing', spelling, btn('Word count', wordCountDialog, 'folio-tool')),
+      group('Comments', btn('Add comment', () => showSidebar('comments', true), 'folio-tool'),
+        btn('Delete selected comment', () => changeSelectedComment('delete'), 'folio-tool'),
+        btn('Resolve selected comment', () => changeSelectedComment('resolve'), 'folio-tool'),
+        btn('Previous comment', () => navigateComment(-1), 'folio-tool'),
+        btn('Next comment', () => navigateComment(1), 'folio-tool'),
+        btn('Show comments', () => showSidebar('comments'), 'folio-tool')),
+      group('Editing', btn('Find and replace', () => showSidebar('find'), 'folio-tool')));
   } else {
     ribbon.append(group("Show", btn("Document outline", () => showSidebar("outline"), "folio-tool"), btn("Comments", () => showSidebar("comments"), "folio-tool"), btn("Close sidebar", () => showSidebar(""), "folio-tool")), group("Zoom", btn("100% zoom", () => setZoom(100), "folio-tool"), btn("Fit page width", fitPageWidth, "folio-tool")), group("Focus", btn("Focus mode", () => { app.classList.toggle("folio-focus"); notice('Focus mode. Press Escape to return to the ribbon.'); }, "folio-tool"), btn("Print or save PDF", printDocument, "folio-tool")));
   }
-  if (state.tab === 'Layout') ribbon.append(group('Paragraph', btn('Paragraph spacing', paragraphDialog, 'folio-tool'), command('Decrease indent', 'changeIndent', -1), command('Increase indent', 'changeIndent', 1)));
   decorateRibbon(ribbon);
   updateToolbar();
 }
@@ -798,6 +901,22 @@ function updateToolbar() {
     b.setAttribute('aria-pressed', String(level ? state.editor.isActive('heading', {level}) : state.editor.isActive('paragraph')));
   }
   const textStyle = state.editor.getAttributes("textStyle");
+  const paragraphStyle = state.editor.getAttributes('paragraph');
+  let presetActive = false;
+  for (const style of QUICK_STYLES.filter(style => style.level === undefined)) {
+    const active = style.mark ? state.editor.isActive(style.mark) : state.editor.isActive('paragraph') &&
+      Object.entries(style.paragraph || {}).every(([key, value]) => paragraphStyle[key] === value) &&
+      Object.entries(style.text || {}).every(([key, value]) => textStyle[key] === value);
+    if (active && !style.mark) presetActive = true;
+    for (const button of app.querySelectorAll(`[data-style="${style.id}"]`)) button.setAttribute('aria-pressed', String(active));
+  }
+  if (presetActive) for (const button of app.querySelectorAll('[data-style="normal"]')) button.setAttribute('aria-pressed', 'false');
+  const lineSpacing = $('folioRibbon')?.querySelector('[aria-label="Line spacing"]');
+  if (lineSpacing) lineSpacing.value = (state.editor.isActive('heading') ? state.editor.getAttributes('heading') : paragraphStyle).lineHeight || '1.5';
+  for (const name of ['Cut', 'Copy']) {
+    const control = $('folioRibbon')?.querySelector(`[aria-label="${name}"]`);
+    if (control) control.disabled = state.editor.state.selection.empty;
+  }
   if ($("folioFont")) $("folioFont").value = textStyle.fontFamily || "Arial";
   if ($("folioFontSize") && document.activeElement !== $('folioFontSize')) $("folioFontSize").value = fontSizePoints(state.editor);
   if ($('folioFormatPainter')) {
@@ -809,6 +928,63 @@ function updateToolbar() {
   }
   $('folioEditor')?.classList.toggle('folio-format-brush', !!formatBrush);
   if ($('folioParagraphMarks')) $('folioParagraphMarks').setAttribute('aria-pressed', String(paragraphMarks));
+  if (state.tab === 'Layout') syncLayoutFields();
+  if (state.tab === 'Review') {
+    const comment = currentComment();
+    for (const action of ['Delete selected comment', 'Resolve selected comment', 'Previous comment', 'Next comment']) {
+      const button = $('folioRibbon').querySelector(`[aria-label="${action}"]`);
+      const selectionRequired = action.includes('selected');
+      if (button) button.disabled = !comment || (selectionRequired && (state.sidebar !== 'comments' || comment.id !== activeCommentId)) ||
+        (action === 'Resolve selected comment' && comment.resolved);
+    }
+    $('folioRibbon').querySelector('[aria-label="Toggle spell check"]')?.setAttribute('aria-pressed', String(state.editor.view.dom.spellcheck));
+  }
+}
+function layoutParagraphControl(key, label, unit) {
+  const input = el('input');
+  input.type = 'number'; input.step = unit === 'cm' ? '.01' : '.5';
+  input.min = unit === 'cm' ? '-10.16' : '0'; input.max = unit === 'cm' ? '10.16' : '144';
+  input.dataset.paragraphAttribute = key; input.dataset.unit = unit;
+  input.setAttribute('aria-label', `${label} (${unit})`);
+  const commit = () => {
+    const value = input.valueAsNumber;
+    if (!Number.isFinite(value) || value < Number(input.min) || value > Number(input.max)) {
+      input.setAttribute('aria-invalid', 'true');
+      notice(`Enter ${label.toLowerCase()} between ${input.min} and ${input.max} ${unit}.`, true);
+      return false;
+    }
+    input.removeAttribute('aria-invalid');
+    if (input.value !== input.dataset.initial) {
+      applyParagraphAttributes(state.editor, {[key]: unit === 'cm' ? Math.round(value * 7200 / 2.54) / 100 : Math.round(value * 100) / 100});
+      input.dataset.initial = input.value;
+    }
+    return true;
+  };
+  input.onchange = commit;
+  input.onkeydown = event => {
+    if (event.key === 'Enter') { event.preventDefault(); if (commit()) state.editor.view.focus(); }
+    if (event.key === 'Escape') {
+      event.preventDefault(); input.value = input.dataset.initial || ''; input.removeAttribute('aria-invalid');
+      state.editor.view.focus(); syncLayoutFields();
+    }
+  };
+  input.onblur = () => syncLayoutFields();
+  const row = field(`${label}:`, input); row.classList.add('folio-layout-field');
+  row.prepend(icon(key.startsWith('indent') ? (key === 'indentLeft' ? 'indent' : 'outdent') : 'spacing'));
+  row.append(el('span', unit, 'folio-layout-unit'));
+  return row;
+}
+function syncLayoutFields() {
+  const values = selectedParagraphs(state.editor.state).map(({node}) => paragraphValues(node.attrs));
+  for (const input of $('folioRibbon')?.querySelectorAll('[data-paragraph-attribute]') || []) {
+    input.disabled = !values.length;
+    if (document.activeElement === input) continue;
+    const key = input.dataset.paragraphAttribute;
+    const common = values.length && values.every(attrs => attrs[key] === values[0][key]);
+    input.value = common ? String(Math.round(values[0][key] * (input.dataset.unit === 'cm' ? 2.54 / 72 : 1) * 100) / 100) : '';
+    input.dataset.initial = input.value; input.placeholder = values.length ? 'Mixed' : '—';
+    input.removeAttribute('aria-invalid');
+  }
 }
 function pageSetting(key, value) {
   state.doc.page[key] = value;
@@ -906,6 +1082,10 @@ function showSidebar(kind, add = false) {
   if (kind === "comments") renderComments(add);
   if (kind === "find") renderFind();
   if (kind === 'format') formatTools.sync(true);
+  if (kind === 'styles') {
+    const grid = el('div', undefined, 'folio-styles-pane'); grid.append(...styleButtons());
+    sidebarHeader('Styles').append(grid); decorateRibbon(grid); updateToolbar();
+  }
 }
 function renderOutline() {
   const pane = sidebarHeader("Document outline");
@@ -920,16 +1100,53 @@ function renderOutline() {
   });
   if (!count) pane.append(el("p", "Use heading styles to give your document an outline.", "folio-muted"));
 }
+function currentComment() {
+  const comments = state.doc?.comments || [];
+  return comments.find(comment => comment.id === activeCommentId) || comments.find(comment => !comment.resolved) || comments[0];
+}
+function selectComment(id, focus = false) {
+  activeCommentId = id;
+  for (const card of $('folioSidebar')?.querySelectorAll('[data-comment-id]') || []) {
+    const selected = card.dataset.commentId === id;
+    card.setAttribute('aria-current', String(selected));
+    if (selected && focus) {
+      card.focus({preventScroll: true}); card.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    }
+  }
+  updateToolbar();
+}
+function navigateComment(direction) {
+  const comments = state.doc.comments || [];
+  if (!comments.length) return;
+  const index = state.sidebar === 'comments' ? comments.findIndex(comment => comment.id === activeCommentId) : -1;
+  activeCommentId = index < 0 ? (direction < 0 ? comments.at(-1) : currentComment()).id : comments[(index + direction + comments.length) % comments.length].id;
+  showSidebar('comments'); selectComment(activeCommentId, true);
+}
+function changeSelectedComment(action) {
+  const comment = currentComment();
+  if (!comment || state.sidebar !== 'comments' || comment.id !== activeCommentId) return;
+  if (action === 'delete') {
+    const index = state.doc.comments.indexOf(comment);
+    state.doc.comments = state.doc.comments.filter(item => item.id !== comment.id);
+    activeCommentId = state.doc.comments[Math.min(index, state.doc.comments.length - 1)]?.id || null;
+  } else comment.resolved = true;
+  changed(); showSidebar('comments'); selectComment(currentComment()?.id, true);
+}
 function renderComments(add = false) {
+  const previousForm = $('folioSidebar')?.querySelector('.folio-comment-form');
+  const draft = previousForm?.querySelector('textarea')?.value || '';
+  const previousQuote = previousForm?.querySelector('blockquote')?.textContent || '';
   const pane = sidebarHeader("Comments");
+  activeCommentId = currentComment()?.id || null;
   const selection = state.editor.state.selection;
-  const quote = state.editor.state.doc.textBetween(selection.from, selection.to, " ").slice(0, 1e3);
+  const quote = draft ? previousQuote : state.editor.state.doc.textBetween(selection.from, selection.to, " ").slice(0, 1e3);
   const form = el("form", void 0, "folio-comment-form");
   if (quote) form.append(el("blockquote", quote));
   const input = el("textarea");
   input.placeholder = "Add a comment…";
   input.setAttribute("aria-label", "Comment text");
   input.maxLength = 4000;
+  input.value = draft;
   const submit = el("button", "Add comment", "folio-button folio-primary");
   submit.type = "submit";
   form.append(input, submit);
@@ -939,27 +1156,35 @@ function renderComments(add = false) {
     if (state.doc.comments.length >= 500) { notice("A document supports up to 500 comments.", true); return; }
     const id = crypto.randomUUID?.() || Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     state.doc.comments.push({ id, text: input.value.trim(), quote, created_at: (/* @__PURE__ */ new Date()).toISOString(), resolved: false });
+    activeCommentId = id;
+    input.value = '';
     changed();
     renderComments();
+    selectComment(id, true);
   };
   pane.append(form);
   for (const comment of state.doc.comments || []) {
     const card = el("article", void 0, `folio-comment${comment.resolved ? " resolved" : ""}`);
+    card.dataset.commentId = comment.id; card.tabIndex = 0;
+    card.setAttribute('aria-label', (comment.resolved ? 'Resolved comment: ' : 'Comment: ') + comment.text.slice(0, 100));
+    card.setAttribute('aria-current', String(comment.id === activeCommentId));
+    card.addEventListener('focusin', () => selectComment(comment.id));
+    card.addEventListener('click', () => { if (card.isConnected) selectComment(comment.id); });
     card.append(el("span", comment.resolved ? "Resolved" : "Note", "folio-comment-label"));
     if (comment.quote) card.append(el("blockquote", comment.quote));
     card.append(el("p", comment.text), btn(comment.resolved ? "Reopen comment" : "Resolve comment", () => {
+      activeCommentId = comment.id;
       comment.resolved = !comment.resolved;
       changed();
       renderComments();
     }, "folio-link-button"), btn("Delete comment", () => {
-      state.doc.comments = state.doc.comments.filter((c) => c.id !== comment.id);
-      changed();
-      renderComments();
+      activeCommentId = comment.id; changeSelectedComment('delete');
     }, "folio-link-button"));
     pane.append(card);
   }
   if (!(state.doc.comments || []).length) pane.append(el("p", "Select text to include a quote with your comment. Comments are document notes, not live text anchors.", "folio-muted"));
   if (add) input.focus();
+  updateToolbar();
 }
 function renderFind() {
   const pane = sidebarHeader("Find and replace");
@@ -1219,21 +1444,13 @@ function nextNote() {
 function paragraphDialog() {
   const targets = selectedParagraphs(state.editor.state);
   if (!targets.length) throw new Error('Place the cursor in a paragraph first.');
-  const values = attrs => ({
-    spaceBefore: attrs.spaceBefore ?? 0, spaceAfter: attrs.spaceAfter ?? 8,
-    lineHeight: Number(attrs.lineHeight ?? 1.5), textAlign: attrs.textAlign ?? 'left',
-    indentLeft: attrs.indentLeft ?? (attrs.indent || 0) * 36,
-    indentRight: attrs.indentRight ?? 0, firstLineIndent: attrs.firstLineIndent ?? 0,
-  });
-  const initial = targets.map(({node}) => values(node.attrs)), current = initial[0];
+  const initial = targets.map(({node}) => paragraphValues(node.attrs)), current = initial[0];
   const common = key => initial.every(attrs => attrs[key] === current[key]);
   const inputs = {}, changed = new Set();
   const grid = el('div', undefined, 'folio-paragraph-grid');
   const alignment = select('Alignment', [['', 'Mixed'], ['left', 'Left'], ['center', 'Centered'], ['right', 'Right'], ['justify', 'Justified']], common('textAlign') ? current.textAlign : '', () => {});
-  grid.append(field('Alignment', alignment));
   const specialValue = value => value < 0 ? 'hanging' : value > 0 ? 'first' : 'none';
   const special = select('Special indent', [['', 'Mixed'], ['none', 'None'], ['first', 'First line'], ['hanging', 'Hanging']], common('firstLineIndent') ? specialValue(current.firstLineIndent) : '', () => {});
-  grid.append(field('Special indent', special));
   for (const [name, label, min, max, step, initial] of [
     ['indentLeft', 'Left (pt)', -288, 288, .01, current.indentLeft],
     ['indentRight', 'Right (pt)', -288, 288, .01, current.indentRight],
@@ -1245,6 +1462,8 @@ function paragraphDialog() {
     const input = el('input'); input.type = 'number'; input.min = min; input.max = max; input.step = step;
     input.value = common(name) ? initial : ''; input.placeholder = 'Mixed'; input.setAttribute('aria-label', label);
     input.oninput = () => { changed.add(name); updatePreview(); };
+    if (name === 'firstLineIndent') grid.append(field('Special indent', special));
+    if (name === 'lineHeight') grid.append(field('Alignment', alignment));
     inputs[name] = input; grid.append(field(label, input));
   }
   const preview = el('div', undefined, 'folio-paragraph-preview'); preview.setAttribute('aria-label', 'Paragraph preview');
@@ -1267,7 +1486,7 @@ function paragraphDialog() {
     updatePreview();
   };
   updatePreview();
-  dialog('Paragraph spacing', [grid, preview, el('p', 'Only changed settings are applied to selected paragraphs. 72 pt = 1 inch.', 'folio-muted')], 'Apply spacing', () => {
+  const panel = dialog('Paragraph spacing', [grid, preview, el('p', 'Only changed settings are applied to selected paragraphs. 72 pt = 1 inch.', 'folio-muted')], 'Apply spacing', () => {
     const attrs = {};
     for (const [name, input] of Object.entries(inputs)) {
       if (!changed.has(name)) continue;
@@ -1278,15 +1497,64 @@ function paragraphDialog() {
       attrs[name] = name === 'firstLineIndent' && special.value === 'hanging' ? -value : value;
     }
     if (changed.has('textAlign') && alignment.value) attrs.textAlign = alignment.value;
-    const tr = state.editor.state.tr;
-    for (const {node, pos} of selectedParagraphs(state.editor.state)) {
-      const existing = values(node.attrs);
-      if (Object.entries(attrs).some(([key, value]) => existing[key] !== value)) tr.setNodeMarkup(pos, undefined, {...node.attrs, ...attrs});
-    }
-    if (tr.docChanged) {
-      state.editor.view.dispatch(closeHistory(tr));
-      state.editor.view.dispatch(closeHistory(state.editor.state.tr));
-    }
+    applyParagraphAttributes(state.editor, attrs);
+  });
+  panel.classList.add('folio-paragraph-settings');
+}
+function coverPageDialog() {
+  const title = el('input'), subtitle = el('input'), author = el('input');
+  for (const [input, label] of [[title, 'Cover title'], [subtitle, 'Cover subtitle'], [author, 'Cover author']]) {
+    input.setAttribute('aria-label', label); input.maxLength = 300;
+  }
+  title.value = $('folioTitle').value; title.required = true;
+  dialog('Cover page', [field('Title', title), field('Subtitle', subtitle), field('Author', author)], 'Insert cover', () => {
+    if (!title.value.trim()) throw new Error('Enter a title.');
+    const paragraph = (text, size, before, after) => ({type: 'paragraph', attrs: {textAlign: 'center', spaceBefore: before, spaceAfter: after},
+      content: [{type: 'text', text, marks: [{type: 'textStyle', attrs: {fontSize: `${size}pt`}}]}]});
+    const content = [paragraph(title.value.trim(), 28, 96, 24)];
+    if (subtitle.value.trim()) content.push(paragraph(subtitle.value.trim(), 16, 0, 24));
+    if (author.value.trim()) content.push(paragraph(author.value.trim(), 12, 36, 0));
+    content.push({type: 'pageBreak'});
+    state.editor.chain().focus().command(({tr}) => { closeHistory(tr); return true; }).insertContentAt(0, content).run();
+    state.editor.view.dispatch(closeHistory(state.editor.state.tr));
+  });
+}
+function insertBlankPage() {
+  const {selection} = state.editor.state;
+  if (selection.$from.depth !== 1 || !selection.$from.parent.isTextblock) {
+    throw new Error('Place the cursor in a body paragraph to insert a blank page.');
+  }
+  const from = selection.from, blockStart = selection.$from.before(1);
+  const doc = state.editor.state.doc;
+  const atStart = from === 1;
+  const atEnd = from === doc.content.size - 1;
+  const content = atStart ? [{type: 'paragraph'}, {type: 'pageBreak'}] : atEnd
+    ? [{type: 'pageBreak'}, {type: 'paragraph'}] : [{type: 'pageBreak'}, {type: 'paragraph'}, {type: 'pageBreak'}];
+  state.editor.chain().focus().command(({tr}) => { closeHistory(tr); return true; })
+    .insertContentAt(atStart ? 0 : atEnd ? doc.content.size : from, content)
+    .command(({tr, commands}) => {
+      if (atStart) return commands.setTextSelection(1);
+      if (atEnd) return commands.setTextSelection(tr.doc.content.size - 1);
+      let firstBreak = false, cursor = null;
+      tr.doc.forEach((node, pos) => {
+        if (cursor !== null || pos < blockStart) return;
+        if (node.type.name === 'pageBreak') firstBreak = true;
+        else if (firstBreak && node.type.name === 'paragraph') cursor = pos + 1;
+      });
+      return cursor === null || commands.setTextSelection(cursor);
+    }).run();
+  state.editor.view.dispatch(closeHistory(state.editor.state.tr));
+}
+function dateTimeDialog() {
+  const date = new Date();
+  const options = [date.toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'}),
+    `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`,
+    date.toLocaleDateString(), date.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}), date.toLocaleString()];
+  const format = select('Date and time format', [...new Set(options)].map(value => [value, value]), options[0], () => {});
+  dialog('Date and time', [field('Format', format), el('p', 'Inserted as text, not an automatically updating field.', 'folio-muted')], 'Insert date', () => {
+    state.editor.chain().focus().command(({tr}) => { closeHistory(tr); return true; })
+      .insertContent({type: 'text', text: format.value}).run();
+    state.editor.view.dispatch(closeHistory(state.editor.state.tr));
   });
 }
 function crossReferenceDialog() {

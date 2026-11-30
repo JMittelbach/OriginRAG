@@ -120,7 +120,13 @@ def response_followup(message):
     if starts_new_topic(message):
         return False
     text = controls(message)
-    text = re.sub(r'^(?:(?:now|and|also|so|please|bitte|jetzt|und|can you|could you|kannst du)[, ]+)+', '', text)
+    text = re.sub(r'^(?:(?:now|and|also|so|please|bitte|jetzt|und|thanks|thank you|danke|can you|could you|kannst du)[, ]+)+', '', text)
+    if re.fullmatch(
+        r'(?:(?:just|only|nur) )?(?:the (?:main |key )?(?:takeaway|point|message|conclusion)|'
+        r'die (?:kernaussage|schlussfolgerung|zusammenfassung))'
+        r'(?: (?:in|auf) (?:one sentence|two sentences|a sentence|simple terms|plain english|english|german|'
+        r'deutsch|englisch|einem satz|zwei sätzen|einfachen worten))+(?:,? (?:please|bitte))?', text):
+        return True
     return bool(re.search(
         r'^(?:make (?:it|that|this)\b|(?:explain|say|translate|rewrite|rephrase|summari[sz]e) (?:it|that|this)\b|'
         r'(?:give|show) me (?:an?|another) (?:simple |concrete |short |practical )?example(?:[.!?]*$| of (?:that|this)\b)|'

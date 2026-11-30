@@ -159,6 +159,19 @@ def test_experimental_systems_keep_failed_and_conditional_results_separate():
     assert estimate_prompt_tokens(prompt) + 400 + 128 <= 4096
 
 
+def test_experimental_question_is_not_extracted_as_a_finding():
+    from originrag.analysis.reading_support import experimental_context_passages
+    question = 'We investigated whether the mutant cells were unable to divide as observed in the knockout.'
+    outcome = 'Unexpectedly, division was enhanced in the promoter mutant.'
+    explanation = 'The two interventions therefore had opposite effects.'
+    pages = [{'page': 4, 'text': ' '.join([question, outcome, explanation])},
+             {'page': 5, 'text': 'REFERENCES\n1. Smith (2024). Conditional mutants failed to grow.'},
+             {'page': 6, 'text': '2. Jones (2020). A conditional deletion prevented development.'}]
+    selected = experimental_context_passages(pages, 'What did the experiments show?')
+    assert selected == pages[:1]
+    assert not experimental_context_passages([{'page': 4, 'text': question}], 'Summarize the experiment.')
+
+
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"paper_id":"OTHER","pages":[]}',
                                       '{"paper_id":"A","pages":[null,{"text":42}]}'])
 def test_broken_extraction_uses_registered_pdf_fallback(tmp_path, content):

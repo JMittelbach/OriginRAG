@@ -16,6 +16,8 @@
 #folioApp .folio-design-name{font-size:10px}
 .folio-paragraph-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .folio-paragraph-grid>*{min-width:0}
+.folio-paragraph-settings .folio-paragraph-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.folio-paragraph-settings .folio-paragraph-grid .folio-field{margin:0}
 .folio-paragraph-preview{margin-top:16px;padding:16px 22px;overflow:hidden;border:1px solid #b8c0c8;border-radius:4px;background:#fff;color:#27313b}
 .folio-paragraph-preview p{font:12px/1.5 Georgia,serif;overflow-wrap:anywhere}
 .folio-table-picker{display:grid;gap:4px;width:min(100%,304px);margin:12px 0 18px}
@@ -48,6 +50,7 @@
 #folioApp .folio-count{font:inherit;color:inherit;background:transparent;border:0;padding:3px 5px;border-radius:3px;cursor:pointer}
 #folioApp .folio-count:hover{text-decoration:underline}
 #folioApp #folioFontSize{width:70px;min-width:70px;color:var(--folio-chrome-ink);background:var(--folio-chrome-2);border:1px solid var(--folio-chrome-border);border-radius:3px;font:inherit;padding:4px 5px}
+#folioApp .folio-case-control{width:52px;flex-shrink:0}
 #folioEditor.folio-format-brush .tiptap{cursor:crosshair}
 #folioEditor.folio-paragraph-marks .tiptap :is(p,h1,h2,h3,h4,h5,h6)::after{content:'¶';font:12px Arial,sans-serif;color:#687589;padding-left:3px;user-select:none;pointer-events:none}
 #folioEditor .folio-search-hit{background:#ffdf83;color:#202020;border-radius:2px}

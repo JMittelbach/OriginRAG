@@ -52,6 +52,31 @@ def test_negated_return_does_not_change_scope():
     assert not returning_to_paper("Do not go back to the original paper")
 
 
+def test_list_number_is_separate_from_reading_order_and_requires_known_list():
+    from originrag.analysis.conversation_memory import returning_to_list
+    turns = [{'task': 'paper_discussion', 'paper_id': 'B'}]
+    question = 'Back to the first paper from that list: what did they measure?'
+    assert returning_to_list(question)
+    assert returning_paper_id(question, turns) is None
+    assert returning_paper_id(question, turns, list_choices=[{'paper_id': 'A'}, {'paper_id': 'B'}]) == 'A'
+    assert returning_paper_id('Back to the first paper: what did they measure?', turns) == 'B'
+    assert not returning_to_list('Do not go back to the first paper from that list.')
+    assert returning_paper_id('Back to the third paper from that list.', turns,
+                              list_choices=[{'paper_id': 'A'}, {'paper_id': 'B'}]) is None
+
+
+@pytest.mark.parametrize('question', [
+    'What does that microscope measure?',
+    'What can we infer from genetic diversity in bacteria?',
+    'Just the main takeaway from climate modelling in one sentence.',
+    'New topic: what does that tell us?',
+])
+def test_generic_followup_parser_does_not_match_explicit_new_topics(question):
+    from originrag.analysis.chat_commands import response_followup, starts_new_topic
+    assert starts_new_topic(question) or not refers_to_paper(question)
+    assert not response_followup(question)
+
+
 @pytest.mark.parametrize("question, expected", [
     ("Back to the original paper", "A"),
     ("Zurück zum ursprünglichen Paper", "A"),

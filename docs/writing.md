@@ -79,8 +79,35 @@ Shapes stay in the text flow and export as editable DOCX shapes.
 **Design** offers four document-wide formatting sets with previews. They format
 existing text and headings while retaining emphasis, links and notes. Undo
 restores the previous formatting. These are explicit formatting presets, not
-Word's inherited document themes. **Layout → Paragraph spacing** adjusts space
-before and after paragraphs, line spacing and indentation.
+Word's inherited document themes. **Home → Paragraph settings** (also under
+**Layout → Paragraph spacing**) adjusts alignment, spacing, left/right indents,
+and first-line or hanging indents with a preview. Values use points (72 pt =
+1 inch). Mixed selections keep their existing formatting except for the settings
+you change. Apply is one undoable action. These point-based indents also survive
+DOCX exchange; Word character-unit, mirrored and bidirectional indentation
+layouts are not fully supported.
+
+**Layout** also has direct Left/Right indent controls in centimetres and
+Before/After spacing in points. Enter applies a value; Escape cancels an
+unfinished entry. Mixed selections change only the setting you edit.
+
+**Home → Aa (Change case)** changes selected text to sentence case, lowercase,
+uppercase, capitalized words or toggled case. **Shift+F3** cycles word capitals,
+uppercase and lowercase. Links, notes and formatting stay in place; Undo restores
+the original text. **Clear formatting** removes character styling without
+removing links, cross-references or paragraph layout.
+
+The Home ribbon groups clipboard, font and paragraph tools in two rows. Browse
+the style gallery or open **Styles pane** on the right for headings, Title,
+Subtitle, No Spacing, Quote, Emphasis and Strong. These apply editable formatting,
+not Word's inherited style definitions. **Paste** accepts formatted text or a PNG
+image when the browser allows clipboard access; keyboard paste works as usual.
+
+**Insert** groups pages, tables, illustrations, links and comments. **Cover page**
+adds an editable title, optional subtitle and author before your draft.
+**Blank page** inserts a page at the cursor, without replacing selected text.
+**Date & time** inserts the chosen format as ordinary
+text. Each action can be undone. Select a table for its separate **Table** tools.
 
 **References** inserts footnotes and endnotes with separate automatic numbering.
 Click a note marker or its text to edit, change type or remove it. Notes contain
@@ -98,6 +125,8 @@ and Greek characters without treating them as HTML.
 
 **Review** provides document comments and browser spelling checks. Comments
 retain a quote from the selection, not an anchor that tracks subsequent edits.
+Use **Previous / Next** to navigate the comment cards, then resolve or delete
+the selected comment. **Show comments** opens the panel without adding a note.
 Select a passage to see its word count in the status bar. Click the count
 to compare words and characters in the selection and the whole document.
 **View** provides the heading outline and zoom. The editing surface is continuous;

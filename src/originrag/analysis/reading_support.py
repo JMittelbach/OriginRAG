@@ -100,7 +100,9 @@ def experimental_context_passages(passages, question):
     for part in passages:
         if type(part.get('page')) is not int or part['page'] < 1:
             continue
-        for sentence in source_sentences(part.get('text', '')):
+        body = re.split(r'(?im)^\s*(?:references|bibliography|literature cited)\s*$', part.get('text', ''), maxsplit=1)
+        sentences = list(source_sentences(body[0]))
+        for index, sentence in enumerate(sentences):
             if not 40 <= len(sentence) <= 1100:
                 continue
             system = re.search(r'\b(?:mutant\w*|mutation\w*|strain\w*|clone\w*|cell line\w*|'
@@ -108,7 +110,16 @@ def experimental_context_passages(passages, question):
             qualifier = re.search(r'\b(?:failed|unable|did not|could not|loss-of-function|'
                                   r'conditional|only when|in (?:the )?(?:absence|presence))\b', sentence, re.I)
             if system and qualifier and sentence not in [row['text'] for row in candidates]:
+                if re.search(r'\b(?:investigat\w*|test\w*|examin\w*|ask\w*|determin\w*)\b.{0,50}\bwhether\b', sentence, re.I):
+                    following = sentences[index + 1:index + 3]
+                    if not following:
+                        continue
+                    sentence = ' '.join([sentence, *following])
+                    if len(sentence) > 1800:
+                        continue
                 candidates.append({'page': part['page'], 'text': sentence})
+        if len(body) > 1:
+            break
     return candidates[:4]
 
 

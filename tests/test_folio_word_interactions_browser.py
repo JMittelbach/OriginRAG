@@ -97,7 +97,13 @@ def test_ribbon_keyboard_navigation_preserves_selection_and_skips_disabled(folio
     expect(page.get_by_role('tab', name='Home', exact=True)).to_be_focused()
     page.keyboard.press('ArrowDown')
     painter = page.get_by_role('button', name='Format painter', exact=True)
-    expect(painter).to_be_focused()  # Undo and Redo have no history and must be skipped.
+    expect(page.get_by_role('button', name='Paste', exact=True)).to_be_focused()
+    page.keyboard.press('ArrowRight')
+    expect(page.get_by_role('button', name='Cut', exact=True)).to_be_focused()
+    page.keyboard.press('ArrowRight')
+    expect(page.get_by_role('button', name='Copy', exact=True)).to_be_focused()
+    page.keyboard.press('ArrowRight')
+    expect(painter).to_be_focused()
     page.keyboard.press('ArrowRight')
     font = page.get_by_label('Font family', exact=True)
     expect(font).to_be_focused()
@@ -116,6 +122,8 @@ def test_ribbon_keyboard_navigation_preserves_selection_and_skips_disabled(folio
     page.keyboard.press('ArrowLeft')
     expect(page.get_by_role('button', name='Document outline', exact=True)).to_be_focused()
     page.keyboard.press('Control+ArrowLeft')
+    expect(page.get_by_role('button', name='Styles pane', exact=True)).to_be_focused()
+    page.keyboard.press('Control+ArrowLeft')
     expect(page.get_by_role('button', name='Normal', exact=True)).to_be_focused()
     page.keyboard.press('Escape')
     expect(editor).to_be_focused()
@@ -123,6 +131,11 @@ def test_ribbon_keyboard_navigation_preserves_selection_and_skips_disabled(folio
     expect(editor.locator('p').first.locator('strong')).to_have_text('Selected words')
     expect(editor.locator('p').last.locator('strong')).to_have_count(0)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
+    editor.evaluate('node => node.editor.commands.setTextSelection(1)')
+    editor.press('Alt+F10')
+    page.keyboard.press('ArrowDown')
+    page.keyboard.press('ArrowRight')
+    expect(painter).to_be_focused()  # Empty selections disable Cut and Copy.
 
 
 def test_control_h_opens_replace_and_preserves_existing_search(folio_browser):

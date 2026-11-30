@@ -61,3 +61,82 @@
 #folioApp.folio-workbench .folio-ribbon-detailed [data-group=drawing]{--folio-icon-accent:#d17763}
 @media(max-width:700px){#folioApp.folio-workbench .folio-titlebar{padding:0 8px;gap:3px}#folioApp.folio-workbench .folio-tabs{padding:0 5px;gap:0}#folioApp.folio-workbench .folio-tabs .folio-tab{font-size:12px!important;padding:0 10px;height:36px}#folioApp.folio-workbench .folio-ribbon-detailed{min-height:108px;padding-left:3px;padding-right:3px}#folioApp.folio-workbench .folio-ribbon-detailed .folio-ribbon-group{padding:0 8px}#folioApp.folio-workbench .folio-ribbon-detailed .folio-tool-large{min-width:54px;max-width:96px}#folioApp.folio-workbench .folio-ribbon-detailed .folio-ribbon-hint{max-width:150px}}
 @media print{#folioApp.folio-workbench .folio-ribbon-detailed{display:none!important}}
+
+#folioApp.folio-workbench{--folio-canvas:#e6e6e6;--folio-title-surface:#f4f4f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:var(--folio-canvas)}
+:root:is([data-theme=dark],[data-theme=black]) #folioApp.folio-workbench{--folio-canvas:#191919;--folio-title-surface:#191919;background:var(--folio-canvas)}
+#folioApp.folio-workbench .folio-canvas{background:var(--folio-canvas)}
+#folioApp.folio-workbench :is(.folio-titlebar,.folio-tabs){background:var(--folio-title-surface);border-bottom:0}
+:root:is([data-theme=dark],[data-theme=black]) #folioApp.folio-workbench .folio-tabs{background:var(--folio-title-surface)}
+#folioApp.folio-workbench .folio-tabs .folio-tab{height:42px;font-size:14px!important;padding:0 14px}
+#folioApp.folio-workbench .folio-tabs .folio-tab.active:after{height:3px;bottom:4px;left:14px;right:14px}
+#folioApp.folio-workbench .folio-statusbar{background:var(--folio-chrome-2);color:var(--folio-chrome-ink);border-color:var(--folio-chrome-border)}
+#folioApp.folio-workbench #folioRibbon[data-tab=Home]{height:100px;min-height:100px;max-height:100px;padding:8px 10px 5px;border-radius:10px 10px 0 0}
+#folioApp #folioRibbon[data-tab=Home] .folio-ribbon-group{position:relative;padding:0 10px}
+#folioApp #folioRibbon[data-tab=Home] .folio-group-label{display:none}
+#folioApp #folioRibbon[data-tab=Home] .folio-ribbon-controls{min-height:0}
+#folioApp #folioRibbon[data-tab=Home] .folio-control-row{gap:3px;margin:0}
+#folioApp #folioRibbon[data-tab=Home] :is(.folio-font-controls,.folio-paragraph-controls){display:flex;flex-direction:column;gap:9px}
+#folioApp #folioRibbon[data-tab=Home] #folioFont{width:125px;font-size:12px!important}
+#folioApp #folioRibbon[data-tab=Home] #folioFontSize{min-width:58px;width:58px;height:28px;font-size:12px;padding:3px 5px}
+#folioApp .folio-clipboard{display:flex;align-items:center;gap:5px}
+#folioApp .folio-clipboard-tools{display:flex;flex-direction:column;gap:0}
+#folioApp #folioRibbon .folio-clipboard .folio-tool-compact{height:24px;min-height:24px;width:26px;padding:2px}
+#folioApp #folioRibbon .folio-clipboard .folio-tool-large{min-width:50px;min-height:72px;justify-content:center;padding:3px;gap:4px}
+#folioApp #folioRibbon .folio-clipboard .folio-tool-large .folio-icon{width:38px;height:38px;color:#d6b768}
+#folioApp #folioRibbon .folio-clipboard .folio-tool-large .folio-tool-label{font-size:12px}
+#folioApp .folio-dialog-launcher{position:absolute;right:3px;bottom:0;border:0;border-radius:2px;background:transparent;color:var(--folio-chrome-ink);padding:0;width:19px;height:18px;font-size:15px;line-height:1}
+#folioApp .folio-dialog-launcher:hover{background:var(--folio-chrome-hover)}
+#folioApp .folio-color-control{position:relative;width:30px;height:28px;display:inline-flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:3px;cursor:pointer}
+#folioApp .folio-color-control>.folio-icon{width:21px;height:21px;margin-top:-4px}
+#folioApp .folio-color-control:after{content:'';position:absolute;bottom:2px;left:4px;right:4px;height:4px;background:var(--folio-swatch);pointer-events:none}
+#folioApp .folio-color-control input[type=color]{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+#folioApp .folio-color-control:is(:hover,:focus-within){background:var(--folio-chrome-hover);border-color:var(--folio-chrome-border)}
+#folioApp #folioRibbon[data-tab=Home] [data-group=styles]{flex:1 1 300px;min-width:228px;border-right:0}
+#folioApp #folioRibbon [data-group=styles]>.folio-ribbon-controls{min-width:0}
+#folioApp .folio-gallery-frame{display:flex;min-width:0;width:100%;border:1px solid var(--folio-chrome-border);border-radius:4px;padding:3px;background:var(--folio-chrome-2)}
+#folioApp.folio-workbench .folio-gallery-frame .folio-style-gallery{min-width:0;flex:1;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border:0;padding:0;border-radius:0;gap:5px}
+#folioApp .folio-gallery-nav{display:flex;flex-direction:column;flex:0 0 19px;margin-left:3px}
+#folioApp .folio-gallery-nav button{flex:1;border:0;background:transparent;color:var(--folio-chrome-ink);border-radius:2px;padding:0;line-height:1;font-size:16px}
+#folioApp .folio-gallery-nav button:hover{background:var(--folio-chrome-hover)}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style{flex:0 0 92px;min-width:92px;width:92px;height:76px;overflow:hidden;gap:0;padding:0;border:2px solid transparent;border-radius:3px;background:#fff;color:#202020}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-sample{width:100%;display:flex;align-items:center;flex:1;overflow:hidden;padding:4px 6px;font-family:Calibri,Arial,sans-serif;font-size:21px;white-space:nowrap}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-label{width:100%;overflow:hidden;text-overflow:ellipsis;padding:3px 5px;background:#efefef;font-size:11px;line-height:16px;text-align:center}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style[aria-pressed=true]{background:#fff;border-color:#8d8d8d;box-shadow:0 0 0 1px var(--folio-chrome-ink)}
+#folioApp.folio-workbench .folio-ribbon-detailed :is(.folio-style-heading-1,.folio-style-heading-2,.folio-style-heading-3,.folio-style-heading-4,.folio-style-heading-5,.folio-style-heading-6) .folio-style-sample{color:#365e94}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-heading-1 .folio-style-sample{font-size:26px}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-heading-2 .folio-style-sample{font-size:23px}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-title .folio-style-sample{font-size:32px}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-subtitle .folio-style-sample{color:#666;font-size:23px}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-emphasis .folio-style-sample{font-style:italic}
+#folioApp.folio-workbench .folio-ribbon-detailed .folio-style-strong .folio-style-sample{font-weight:750}
+#folioApp #folioRibbon [data-group=style-tools] .folio-group-label{visibility:hidden}
+#folioApp #folioRibbon [data-group=style-tools] .folio-tool-large{min-width:60px;max-width:72px}
+#folioApp .folio-styles-pane{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;background:transparent;padding:4px}
+#folioApp.folio-workbench .folio-styles-pane .folio-style{width:100%;min-width:0}
+@media(max-width:700px){#folioApp.folio-workbench .folio-tabs .folio-tab{font-size:12px!important;height:36px;padding:0 10px}#folioApp.folio-workbench #folioRibbon[data-tab=Home]{padding-left:3px;padding-right:3px}#folioApp #folioRibbon[data-tab=Home] [data-group=styles]{flex:0 0 260px}}
+@media print{#folioApp.folio-workbench .folio-canvas{background:#fff!important}}
+
+#folioApp.folio-workbench #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]){height:100px;min-height:100px;max-height:100px;padding:8px 10px 5px;border-radius:10px 10px 0 0}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-ribbon-group{position:relative;justify-content:center;padding:0 12px}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-group-label{display:none}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-ribbon-controls{min-height:0;gap:4px}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-tool-large{min-height:76px;min-width:62px;max-width:98px;gap:7px;padding:3px 6px}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-tool-large>.folio-icon{width:36px;height:36px}
+#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-tool-label{font-size:12px;line-height:1.2}
+#folioApp #folioRibbon[data-tab=Layout] .folio-page-field{width:100px;gap:4px;margin:0}
+#folioApp #folioRibbon[data-tab=Layout] .folio-page-field:first-child{width:140px}
+#folioApp #folioRibbon[data-tab=Layout] .folio-page-field>.folio-icon{width:33px;height:33px}
+#folioApp #folioRibbon[data-tab=Layout] .folio-page-field>select{width:100%;font-size:11px;min-height:25px}
+#folioApp #folioRibbon[data-tab=Layout] [data-group=indent]>.folio-group-label,
+#folioApp #folioRibbon[data-tab=Layout] [data-group=spacing]>.folio-group-label{display:block;order:-1;align-self:flex-start;font-size:12px;font-weight:600;line-height:16px;color:var(--folio-chrome-ink)}
+#folioApp .folio-layout-fields{display:flex;flex-direction:column;gap:4px}
+#folioApp #folioRibbon .folio-layout-field{display:grid;grid-template-columns:18px 45px 73px 18px;align-items:center;gap:6px;white-space:nowrap;font-size:12px;margin:0}
+#folioApp .folio-layout-field>.folio-icon{width:18px;height:18px;color:var(--folio-icon-accent)}
+#folioApp #folioRibbon .folio-layout-field>input{width:73px;height:26px;min-height:26px;padding:3px 5px;border:1px solid var(--folio-chrome-border);border-radius:3px;font-size:12px;font-variant-numeric:tabular-nums}
+#folioApp #folioRibbon .folio-layout-field>input[aria-invalid=true]{border-color:#df8080;outline:1px solid #df8080}
+#folioApp .folio-layout-unit{color:var(--folio-chrome-muted);font-size:10px}
+#folioApp .folio-comment[aria-current=true]{outline:2px solid var(--folio-icon-accent);outline-offset:-2px}
+#folioApp .folio-comment:focus-visible{outline-offset:2px}
+#folioApp #folioRibbon[data-tab=Review] [data-icon=resolveComment]{color:#63a773}
+#folioApp #folioRibbon[data-tab=Review] [data-icon=deleteComment]{color:#cf7777}
+@media(max-width:700px){#folioApp.folio-workbench #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]){padding-left:3px;padding-right:3px}#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-ribbon-group{padding:0 9px}}

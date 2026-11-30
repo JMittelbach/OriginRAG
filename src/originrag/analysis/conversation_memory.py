@@ -123,7 +123,14 @@ def returning_to_paper(question):
     return _return_command(question) is not None
 
 
-def returning_paper_id(question, turns, catalogue=()):
+def returning_to_list(question):
+    command = _return_command(question)
+    return bool(command and re.match(
+        r'\s+(?:(?:from|in|on) (?:that|this|the|your) list|(?:aus|in) (?:der|dieser|deiner) liste)\b',
+        question[command.end():], re.I))
+
+
+def returning_paper_id(question, turns, catalogue=(), *, list_choices=()):
     """Resolve a return within this conversation, not another chat or the catalogue."""
     command = _return_command(question)
     if command is None:
@@ -134,6 +141,8 @@ def returning_paper_id(question, turns, catalogue=()):
         paper = turn.get("paper_id") if turn.get("task") == "paper_discussion" else None
         if paper and (not visits or visits[-1] != paper):
             visits.append(paper)
+    if returning_to_list(question):
+        visits = [p['paper_id'] for p in list_choices if p.get('paper_id')]
     if not visits:
         return None
     tail = re.split(r'[.:;!?]', question[command.end():], maxsplit=1)[0]

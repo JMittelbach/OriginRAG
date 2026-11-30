@@ -199,6 +199,11 @@ def test_metadata_shortcut_keeps_displayed_choices_for_next_selection(chat, monk
 @pytest.mark.parametrize('question', ['Which countries were the cohorts from?',
                                     'Where were the samples collected?',
                                     'What were the exclusion criteria?',
+                                    'What does that tell us, and what can we not conclude? Two bullet points please.',
+                                    'What can we infer from that?',
+                                    'Danke, jetzt bitte die Kernaussage auf Deutsch in einem Satz.',
+                                    'Just the main takeaway in one sentence, please.',
+                                    'Please quote the relevant methods sentences so I can check that myself.',
                                     'Make that shorter.', 'Explain that again.', 'Please rephrase it.'])
 def test_implicit_design_followup_retains_paper_after_reload(chat, monkeypatch, question):
     import time
@@ -209,6 +214,27 @@ def test_implicit_design_followup_retains_paper_after_reload(chat, monkeypatch, 
     app.load_session(str(app.session_dir))
     monkeypatch.setattr(app, 'discuss', lambda session, q, settings, paper_id, *a, **kw: {'paper_id': paper_id})
     assert app.run_turn(question, {})['paper_id'] == 'A'
+
+
+@pytest.mark.parametrize('question', [
+    'Back to the first paper from that list: what was its title and DOI?',
+    'Zurück zum ersten Paper aus der Liste: bitte die DOI.',
+])
+def test_return_to_displayed_list_is_not_order_first_discussed(chat, monkeypatch, question):
+    import time
+    app, _, papers = chat
+    papers.append({**papers[0], 'paper_id': 'B', 'title': 'Another study', 'doi': '10.1234/b'})
+    app.save_discovery_turn(app.session_dir, 'List two papers.', dict(
+        task='sources', answer='1. Sensors\n2. Another study', sources=papers), time.monotonic())
+    app.save_discovery_turn(app.session_dir, 'Read the second one.', dict(
+        task='paper_discussion', paper_id='B', answer='A finding.', sources=papers[1:],
+        reading_choices=papers), time.monotonic())
+    app.load_session(str(app.session_dir))
+    monkeypatch.setattr(app, 'discuss', lambda *a, **kw: pytest.fail('Metadata needs no model call'))
+    result = app.run_turn(question, {})
+    assert result['paper_id'] == 'A'
+    assert '10.1234/a' in result['answer']
+    assert [p['paper_id'] for p in result['reading_choices']] == ['A', 'B']
 
 
 def test_show_named_paper_returns_identity_without_a_model_call(chat):

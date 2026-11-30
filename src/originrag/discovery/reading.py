@@ -47,15 +47,18 @@ def library_continuation(message):
 
 def metadata_request(message):
     text = controls(message)
+    text = re.sub(r"[.!;]\s*(?:do not|don't|dont) search for anything else$", '', text)
     text = re.sub(r'^(?:back to |zurück (?:zum|zu dem) )[^.:;!?]{0,100}?'
-                  r'\b(?:paper|article|study|artikel|studie)(?:, not [^:;.?!]{1,50})?[.:, ]+', '', text)
+                  r'\b(?:paper|article|study|artikel|studie)'
+                  r'(?: (?:from|in|on) (?:that|this|the|your) list| (?:aus|in) (?:der|dieser|deiner) liste)?'
+                  r'(?:, not [^:;.?!]{1,50})?[.:, ]+', '', text)
     text = re.sub(r'^(?:back to (?:the|that) (?:paper|article)|zurück zum paper)[,: ]+', '', text)
     if re.search(r'\b(?:explain|why|how|summari[sz]e|compare|erklär\w*|warum|vergleich\w*)\b', text):
         return False
     fields = {'doi', 'title', 'titel', 'journal', 'year', 'author', 'authors'}
     words = set(re.findall(r'\w+', text))
     if len(words & fields) >= 2 and words <= fields | set(
-            'please give show me can could would you the its original publication and just only '
+            'please give show me can could would you what was were is are the its original publication and just only '
             'again of for this that paper article one bitte gib zeige mir den die das und nur nochmal'.split()):
         return True
     if re.fullmatch(r'who (?:were|are) (?:the|its) authors', text):
