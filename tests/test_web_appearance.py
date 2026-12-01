@@ -21,7 +21,14 @@ def test_appearance_is_available_before_first_paint():
     assert '"system", "light", "dark", "black"' in result
     assert '"artwork", "slate", "ocean", "forest", "plum"' in result
     assert APPEARANCE_STYLE in result
-    assert 'const defaults = {mode: "dark", background: "city-cat"}' in result
+    assert 'dataset.defaultTheme === "light" ? "light" : "dark"' in result
+    assert 'background: "city-cat"' in result
+
+
+def test_folio_declares_light_default_before_appearance_script():
+    from originrag.web_folio import HTML
+
+    assert HTML.index('data-default-theme="light"') < HTML.index('originrag.appearance.v1')
 
 
 def test_appearance_dialog_uses_native_keyboard_and_label_semantics():

@@ -47,6 +47,12 @@ research questions, the local model corrects spelling before preparing search te
 with checks on identifiers, numbers and exclusions. Ambiguous names still need clarification.
 Your original message stays in the chat.
 
+You can also write in Persian (Farsi). Chat input and replies support right-to-left
+text alongside English gene names, links and code. Persian questions ask the model
+for Persian replies; menus remain English. Search recognizes scientific symbols
+such as β and Δ alongside their spelled-out names, and common Persian/Arabic
+letter and digit variants. Original questions and source quotations stay unchanged.
+
 You can also ask **“Search the web for new papers about …”** (or **“Suche neue
 Paper zu …”**) directly in the chat. Web results are labelled **Web search ·
 Crossref + Europe PMC**, separate from your library. Each result has a publication link,
@@ -96,7 +102,7 @@ doesn't start a search or clear the selected paper.
 Questions such as “Where were the samples collected?” stay with that paper,
 including after reopening the chat. A request for a known title or DOI needs no
 model-generated summary.
-Replies default to English; ask explicitly for another language when needed.
+Replies otherwise default to English; ask explicitly for another language when needed.
 You can ask for a general explanation or paste a sentence to rewrite without a
 library search. Follow-ups such as “make that shorter” stay with that reply;
 “back to the paper” resumes your reading. “Which papers have we discussed in this
@@ -159,6 +165,13 @@ and a colour selector. Colour changes are applied with **Save note**.
 **Export notes** downloads all saved highlights and comments as JSON or readable
 Markdown, including PDF page numbers. It does not include unsaved drafts or modify
 the original PDF. **Download PDF** saves the unmodified document.
+**Print** (Ctrl/Cmd+P in the reader) opens the original PDF in a separate tab.
+Use the PDF viewer's print button or Ctrl/Cmd+P there to choose a printer.
+The reader stays open with your notes; it does not render a second set of page
+images or print the workspace. Personal notes and highlights are not added to
+the PDF. If your browser downloads PDFs instead, open the download in your usual
+PDF application and print there. This also works when OriginRAG runs on a remote
+server: printer setup and discovery belong to your computer's operating system.
 
 Use **Fit page** to see a whole page or **Fit width** for larger text. Drag the
 divider to resize the notes panel, or focus it and use the arrow keys. **Notes**
@@ -230,6 +243,14 @@ membership can change as the collection grows. These are approximate browsing
 groups, not expert annotations. Papers without informative titles are shown as
 Unclassified. Original storage categories, paper IDs and retrieval inputs remain
 unchanged.
+Click a group in the composition chart to browse its papers. Personal Library
+collections remain separate from these shared chart groups. To keep a manually
+reviewed group fixed, the host can add `data/metadata/library_topic_overrides.json`
+with `{"version":1,"groups":[{"id":"curated_example","label":"My topic","paper_ids":["P1"]}]}`.
+Each listed paper replaces its automatic chart assignment, so totals stay correct.
+Unlisted papers keep their automatic groups. This local file is ignored by Git;
+its changes are picked up without a restart. Curated groups may increase the
+number of displayed groups beyond ten.
 Check the update status for duplicates, rejected files or files needing review.
 Open the local URL printed by `./web`: **Find papers → Add to library** works
 without `--auth` too. A catalogue entry alone is not full text available for chat.

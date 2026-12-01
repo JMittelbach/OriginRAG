@@ -48,6 +48,15 @@ def test_export_text_tabs_and_newlines_use_word_controls():
     assert ''.join(n.text or '' for n in root.findall('.//w:t', NS)) == 'Beforemiddleafterlast'
 
 
+@pytest.mark.parametrize('slot', ['eastAsia', 'cs'])
+def test_import_non_latin_font_when_no_latin_family_is_set(slot):
+    raw = package(f'''<w:p><w:r><w:rPr><w:rFonts w:{slot}="字體示例"/></w:rPr>
+      <w:t>Font in a non-Latin slot</w:t></w:r></w:p>''')
+    imported, _ = import_docx(raw)
+    marks = imported['content']['content'][0]['content'][0]['marks']
+    assert next(mark['attrs']['fontFamily'] for mark in marks if mark['type'] == 'textStyle') == '字體示例'
+
+
 def test_export_table_column_widths_are_not_replaced_with_equal_widths():
     raw = exported({'type': 'table', 'content': [
         {'type': 'tableRow', 'content': [cell('Small', colwidth=[120]), cell('Wide', colwidth=[240])]},

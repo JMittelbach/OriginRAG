@@ -15,6 +15,7 @@ import json
 from pathlib import PurePosixPath
 import posixpath
 import re
+import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
@@ -148,7 +149,7 @@ def export_docx(document):
             elif kind == 'textStyle':
                 if attrs.get('fontFamily'):
                     font = attrs['fontFamily'].split(',')[0].strip(' \"\'')
-                    sub(props, 'w:rFonts', {'w:ascii': font, 'w:hAnsi': font})
+                    sub(props, 'w:rFonts', {'w:ascii': font, 'w:hAnsi': font, 'w:eastAsia': font, 'w:cs': font})
                 if attrs.get('fontSize'):
                     size = attrs['fontSize']
                     points = float(re.search(r'[\d.]+', size)[0]) * (0.75 if size.endswith('px') else 1)
@@ -886,13 +887,16 @@ def import_docx(raw):
         styles = {}
         font = props.find('w:rFonts', NS)
         if font is not None:
-            font_slot = 'ascii' if font.get(tag('w:asciiTheme')) or font.get(tag('w:ascii')) else 'hAnsi'
+            font_slot = next((slot for slot in ('ascii', 'hAnsi', 'eastAsia', 'cs')
+                              if font.get(tag('w:' + slot + 'Theme')) or font.get(tag('w:' + slot))), 'ascii')
             theme_name = font.get(tag('w:' + font_slot + 'Theme'))
             name = theme_fonts.get(theme_name) if theme_name else None
             if theme_name and not name:
                 warn('An unavailable Word theme font used its explicit font fallback where available.')
             name = name or font.get(tag('w:' + font_slot))
-            if name and re.fullmatch(r'[A-Za-z0-9 ,\-\'"]{1,100}', name):
+            if name and len(name) <= 100 and all(
+                c.isalnum() or unicodedata.category(c).startswith('M') or c in ' ,-.\'"_' for c in name
+            ):
                 styles['fontFamily'] = name
         size = val(props, 'w:sz')
         if size and size.isdigit() and 12 <= int(size) <= 192:

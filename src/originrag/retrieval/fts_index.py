@@ -13,6 +13,7 @@ from pathlib import Path
 
 from originrag.retrieval.keyword import COMMON_TERMS, query_tokens, search_chunks
 from originrag.retrieval.metadata import load_paper_metadata
+from originrag.utils.unicode_text import index_term_variants
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1544,6 +1545,7 @@ def build_fts_query(query: str) -> str:
     ]
     terms = [term for term in base_terms if term not in COMMON_TERMS] or base_terms
     unique_terms = list(dict.fromkeys(terms))[:24]
+    unique_terms = list(dict.fromkeys(variant for term in unique_terms for variant in index_term_variants(term)))
     return " OR ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in unique_terms)
 
 

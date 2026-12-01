@@ -2,11 +2,11 @@ import re
 
 NAVIGATION = '''<header id="globalNavigation" class="origin-navigation">
 <a class="origin-brand" href="/chat">Origin</a>
-<nav aria-label="Your workspace"><a href="/chat" data-feature="rag">OriginRAG</a><a href="/bookshelf">Bookshelf</a><a href="/library">Library</a><a href="/write" data-feature="write">Quill</a><a href="/folio" data-feature="folio">Folio</a></nav>
+<nav aria-label="Your workspace"><a href="/chat" data-feature="rag">OriginRAG</a><a href="/bookshelf">Bookshelf</a><a href="/library">Library</a><a href="/write" data-feature="write">Quill</a><a href="/folio" data-feature="folio">Folio</a><a href="/training">Training</a></nav>
 <div class="origin-global-actions"><button id="appearanceButton" type="button" aria-haspopup="dialog" aria-controls="appearanceDialog" aria-expanded="false">Appearance</button><button id="globalSettings" type="button">Settings</button><button id="globalAccount" type="button">Account</button></div>
 </header>
 <dialog id="globalSettingsDialog" class="origin-global-dialog"><form method="dialog" class="dialog-dismiss-form"><button class="dialog-close" aria-label="Close settings" title="Close settings">×</button></form><h2>Workspace settings</h2>
-<label>Start page<select id="globalStartPage"><option value="/chat" data-feature="rag">OriginRAG</option><option value="/bookshelf">Bookshelf</option><option value="/library">Library</option><option value="/write" data-feature="write">Quill</option><option value="/folio" data-feature="folio">Folio</option></select></label>
+<label>Start page<select id="globalStartPage"><option value="/chat" data-feature="rag">OriginRAG</option><option value="/bookshelf">Bookshelf</option><option value="/library">Library</option><option value="/write" data-feature="write">Quill</option><option value="/folio" data-feature="folio">Folio</option><option value="/training">Training</option></select></label>
 <label><input type="checkbox" id="globalReduceMotion"> Reduce animations</label><p>Saved in this browser across your workspace. Answer settings remain in OriginRAG.</p><button id="globalModels" type="button">Models &amp; runtimes</button>
 <details id="documentSync" hidden><summary>Document sync</summary>
 <p id="docSyncSetup">Connect the same private iCloud, Dropbox, Nextcloud or network folder on both computers.</p>
@@ -32,6 +32,7 @@ NAVIGATION = '''<header id="globalNavigation" class="origin-navigation">
 <p id="modelWarning"></p><p id="modelError" role="alert"></p>
 <section id="modelJob" hidden aria-live="polite"><p id="modelJobText"></p><progress id="modelProgress" max="1"></progress><button id="modelCancel" type="button">Cancel download</button></section>
 <div id="modelList" aria-label="Models"></div>
+<p><a href="/training">Fine-tuning workspace</a></p>
 <details class="model-advanced"><summary>Advanced</summary><div id="modelHardware" class="model-hardware"></div><p id="modelConfigured"></p><div class="model-controls"><label>Runtime <select id="modelProvider"><option value="ollama">Ollama</option><option value="colibri">Colibri · experimental</option></select></label>
 <label id="modelMemoryLabel" hidden>Colibri memory <select id="modelMemory"><option value="fast">Faster · larger cache</option><option value="low_memory">Low memory · smaller cache</option></select></label>
 <p id="modelAccess"></p></div>
@@ -60,7 +61,7 @@ def navigation_for_profile(html, profile, *, accounts_enabled=True):
     if not accounts_enabled:
         header = header.replace('id="globalAccount" type="button"', 'id="globalAccount" type="button" hidden', 1)
     local = re.sub(r'<nav.*?</nav>',
-                   '<nav aria-label="Library tools"><a href="/bookshelf">Bookshelf</a><a href="/library">Library</a></nav>',
+                   '<nav aria-label="Library tools"><a href="/bookshelf">Bookshelf</a><a href="/library">Library</a><a href="/training">Training</a></nav>',
                    header, flags=re.S)
     local = local.replace('id="globalNavigation"', 'id="applicationHeader"')
     local = local.replace('href="/chat">Origin</a>', f'href="{profile.home}">{name}</a>')

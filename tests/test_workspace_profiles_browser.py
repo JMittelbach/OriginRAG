@@ -28,13 +28,22 @@ def test_profile_navigation_and_shared_login(profile_server):
             page.locator('#guideSkip').click()
         header = page.locator('#globalNavigation' if profile == 'full' else '#applicationHeader')
         assert page.locator('#globalNavigation').count() == (1 if profile == 'full' else 0)
-        assert header.locator('nav a').count() == (5 if profile == 'full' else 2)
+        assert header.locator('nav a').count() == (6 if profile == 'full' else 3)
         if profile == 'write':
             playwright.expect(header.locator('.origin-brand')).to_have_text('Quill')
             assert header.get_by_role('link', name='OriginRAG', exact=True).count() == 0
         elif profile == 'rag':
             assert header.get_by_role('link', name='Quill', exact=True).count() == 0
         playwright.expect(page.locator('#globalAccount')).to_contain_text('alice')
+        header.get_by_role('link', name='Training', exact=True).click()
+        page.wait_for_url(base + '/training')
+        playwright.expect(page.get_by_role('heading', name='Fine-tuning', exact=True)).to_be_visible()
+        playwright.expect(header.get_by_role('link', name='Training', exact=True)).to_have_attribute('aria-current', 'page')
+        page.locator('#globalSettings').click()
+        page.locator('#globalStartPage').select_option('/training')
+        page.get_by_role('button', name='Close settings', exact=True).click()
+        page.goto(base + '/workspace')
+        page.wait_for_url(base + '/training')
         header.get_by_role('link', name='Library', exact=True).click()
         page.get_by_role('button', name='+ Collection').click()
         page.locator('#newName').fill('Private sources')

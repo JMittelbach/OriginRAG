@@ -147,7 +147,7 @@ def prepare_request(project, payload, *, library_sources=None):
             'library_sources': library_sources or [], 'mode': mode,
             'selection': {'file': selection['file'], 'text': selection['text']} if selection else None,
             'request': question.strip(),
-            'chat_reply_language': 'German' if reply_language(question) == 'de' else 'English unless explicitly instructed otherwise'}
+            'chat_reply_language': {'de': 'German', 'fa': 'Persian (Farsi, فارسی)'}.get(reply_language(question), 'English unless explicitly instructed otherwise')}
     budget = context_tokens() - OUTPUT_TOKENS - 1024
     context_ranges = None
     if automatic:

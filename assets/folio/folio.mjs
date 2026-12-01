@@ -9,6 +9,7 @@ import { STYLE_SETS, applyStyleSet, documentHeadings, updateContents, insertCros
 import { FILE_FORMATS, localFilename, hasSavePicker, chooseSaveFile, writeLocalFile } from './file-save.mjs';
 import {QUICK_STYLES, applyQuickStyle} from './quick-styles.mjs';
 import {paragraphValues, applyParagraphAttributes} from './paragraph-format.mjs';
+import {createFontPicker} from './font-picker.mjs';
 const app = document.getElementById("folioApp");
 const noticeElement = document.getElementById("folioNotice");
 const state = { doc: null, editor: null, version: 0, saved: 0, saving: null, copying: false, paused: false, timer: null, tab: "Home", sidebar: "", zoom: 100, list: [], viewTimer: null };
@@ -19,6 +20,7 @@ let formatBrush = null, repeatFormatBrush = false, findRefresh = null, findResel
 const wordTotals = new WeakMap();
 let countTimer;
 let activeCommentId = null;
+let fontPicker = null;
 function rememberSelection() {
   const saved = {editor: state.editor, bookmark: state.editor.state.selection.getBookmark()};
   bookmarks.add(saved);
@@ -352,6 +354,7 @@ async function openDocument(doc, push = true) {
   if (typeof doc === "string") doc = await api(void 0, `/api/folio?id=${encodeURIComponent(doc)}`);
   await flush();
   formatTools?.destroy(); formatTools = null;
+  fontPicker?.destroy(); fontPicker = null;
   state.editor?.destroy();
   formatBrush = null; repeatFormatBrush = false; findRefresh = null; findReselect = null;
   clearTimeout(state.viewTimer);
@@ -371,6 +374,7 @@ async function dashboard(push = true) {
   const data = await api();
   await flush();
   formatTools?.destroy(); formatTools = null;
+  fontPicker?.destroy(); fontPicker = null;
   state.editor?.destroy();
   state.editor = null;
   state.doc = null;
@@ -442,7 +446,8 @@ function group(label, ...controls) {
 }
 function command(label, method, argument, text = label) {
   const b = btn(label, () => {
-    const chain = state.editor.chain().focus();
+    state.editor.view.focus();
+    const chain = state.editor.chain().scrollIntoView();
     if (argument === void 0) chain[method]().run();
     else chain[method](argument).run();
   }, "folio-tool", text);
@@ -680,6 +685,7 @@ function renderEditor() {
 }
 function renderRibbon() {
   if (!state.editor) return;
+  fontPicker?.destroy(); fontPicker = null;
   const ribbon = $("folioRibbon");
   ribbon.replaceChildren();
   for (const tab of app.querySelectorAll("[data-tab]")) {
@@ -712,8 +718,15 @@ function renderRibbon() {
     clipTools.append(btn('Cut', () => clipboardAction('cut'), 'folio-tool'), btn('Copy', () => clipboardAction('copy'), 'folio-tool'), painter);
     clip.append(btn('Paste', () => clipboardAction('paste'), 'folio-tool'), clipTools);
     ribbon.append(group('Clipboard', clip));
-    const font = select("Font family", [["Arial", "Arial"], ["Calibri", "Calibri"], ["Georgia", "Georgia"], ["Times New Roman", "Times New Roman"], ["Verdana", "Verdana"], ["Courier New", "Courier New"]], "Arial", (value) => editor().chain().focus().setFontFamily(value).run());
-    font.id = "folioFont";
+    fontPicker = createFontPicker({capture: rememberSelection, release: saved => bookmarks.delete(saved), notify: notice,
+      apply: (name, saved) => {
+        restoreSelection(saved);
+        editor().view.focus();
+        const family = CSS.supports('font-family', name) ? name : JSON.stringify(name);
+        editor().chain().command(({tr}) => { closeHistory(tr); return true; }).setFontFamily(family).run();
+        editor().view.dispatch(closeHistory(editor().state.tr));
+      }});
+    const font = fontPicker.input;
     const size = el('input'); size.type = 'number'; size.min = '6'; size.max = '96'; size.step = '0.5';
     size.setAttribute('aria-label', 'Font size'); size.title = 'Font size in points'; size.setAttribute('list', 'folioFontSizes');
     const sizes = el('datalist'); sizes.id = 'folioFontSizes';
@@ -917,7 +930,7 @@ function updateToolbar() {
     const control = $('folioRibbon')?.querySelector(`[aria-label="${name}"]`);
     if (control) control.disabled = state.editor.state.selection.empty;
   }
-  if ($("folioFont")) $("folioFont").value = textStyle.fontFamily || "Arial";
+  fontPicker?.sync(textStyle.fontFamily || 'Arial');
   if ($("folioFontSize") && document.activeElement !== $('folioFontSize')) $("folioFontSize").value = fontSizePoints(state.editor);
   if ($('folioFormatPainter')) {
     const painter = $('folioFormatPainter');

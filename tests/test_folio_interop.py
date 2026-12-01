@@ -73,6 +73,25 @@ def test_import_accepts_a_document_from_an_independent_docx_writer():
     assert isinstance(warnings, list)
 
 
+@pytest.mark.parametrize('name', ['Aptos', 'Cambria Math', 'Yu Gothic', '源ノ角ゴシック', 'مطبعة_3.0'])
+def test_font_family_survives_independent_word_roundtrip(name):
+    original = docx.Document()
+    original.add_paragraph('A typed font 保存').runs[0].font.name = name
+    stream = io.BytesIO()
+    original.save(stream)
+    imported, _ = import_docx(stream.getvalue())
+    imported['title'] = 'Fonts'
+    style = next(mark['attrs'] for mark in imported['content']['content'][0]['content'][0]['marks']
+                 if mark['type'] == 'textStyle')
+    assert style['fontFamily'] == name
+    exported = without_snapshot(export_docx(imported))
+    opened = docx.Document(io.BytesIO(exported))
+    assert opened.paragraphs[0].runs[0].font.name == name
+    with zipfile.ZipFile(io.BytesIO(exported)) as archive:
+        font = ET.fromstring(archive.read('word/document.xml')).find('.//w:rFonts', NS)
+        assert [font.get('{' + NS['w'] + '}' + slot) for slot in ('ascii', 'hAnsi', 'eastAsia', 'cs')] == [name] * 4
+
+
 def test_export_preserves_vertically_merged_table_cells():
     content = validate_content({'type': 'doc', 'content': [
         {'type': 'table', 'content': [

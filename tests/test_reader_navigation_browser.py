@@ -36,6 +36,7 @@ def test_reader_shared_navigation_matches_profile_and_links_work(reader_page, pr
     expected_links = [('Bookshelf', '/bookshelf'), ('Library', '/library')]
     if profile == 'full':
         expected_links = [('OriginRAG', '/chat'), *expected_links, ('Quill', '/write'), ('Folio', '/folio')]
+    expected_links.append(('Training', '/training'))
     assert header.locator('nav a').evaluate_all(
         'links => links.map(link => [link.textContent, link.getAttribute("href")])'
     ) == [list(item) for item in expected_links]

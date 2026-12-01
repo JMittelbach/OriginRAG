@@ -140,3 +140,20 @@
 #folioApp #folioRibbon[data-tab=Review] [data-icon=resolveComment]{color:#63a773}
 #folioApp #folioRibbon[data-tab=Review] [data-icon=deleteComment]{color:#cf7777}
 @media(max-width:700px){#folioApp.folio-workbench #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]){padding-left:3px;padding-right:3px}#folioApp #folioRibbon:is([data-tab=Insert],[data-tab=Layout],[data-tab=Review]) .folio-ribbon-group{padding:0 9px}}
+
+#folioApp #folioFont{height:28px;min-height:28px;border:1px solid var(--folio-chrome-border);border-radius:3px;padding:4px 18px 4px 6px;background-image:linear-gradient(45deg,transparent 50%,var(--folio-chrome-muted) 50%),linear-gradient(135deg,var(--folio-chrome-muted) 50%,transparent 50%);background-position:calc(100% - 10px) 11px,calc(100% - 6px) 11px;background-size:4px 4px;background-repeat:no-repeat}
+.folio-font-popup{position:fixed;z-index:1100;display:flex;flex-direction:column;max-height:400px;box-sizing:border-box;border:1px solid #c9c9c9;border-radius:5px;background:#fafafa;color:#252525;box-shadow:0 8px 24px #0003;font:13px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;overflow:hidden}
+.folio-font-popup[hidden]{display:none}
+.folio-font-list{overflow-y:auto;min-height:40px;flex:1;overscroll-behavior:contain;scrollbar-width:thin}
+.folio-font-list [role=option]{display:grid;grid-template-columns:1fr 46px;align-items:center;gap:1px 6px;min-height:36px;padding:5px 12px;cursor:pointer;box-sizing:border-box}
+.folio-font-list [role=option]:is(:hover,[aria-selected=true]){background:#dce8f5;color:#222}
+.folio-font-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folio-font-sample{grid-column:2;grid-row:1 / span 2;font-size:20px;line-height:1.2;overflow:hidden;white-space:nowrap;color:inherit}
+.folio-font-list small{grid-column:1;color:#666;font-size:10px}
+.folio-font-status{margin:0;padding:8px 12px;font-size:11px;border-top:1px solid #d6d6d6;color:#606060}
+.folio-font-local{padding:8px 12px!important;min-height:32px;border:0!important;border-radius:0!important;background:transparent!important;color:inherit!important;text-align:left;font:inherit;font-size:12px!important}
+.folio-font-local:hover{background:#e7e7e7!important}
+:root:is([data-theme=dark],[data-theme=black]) .folio-font-popup{background:#292929;color:#eee;border-color:#565656}
+:root:is([data-theme=dark],[data-theme=black]) .folio-font-list [role=option]:is(:hover,[aria-selected=true]){background:#455469;color:#fff}
+:root:is([data-theme=dark],[data-theme=black]) .folio-font-popup :is(small,.folio-font-status){color:#bebebe;border-color:#4b4b4b}
+:root:is([data-theme=dark],[data-theme=black]) .folio-font-local:hover{background:#414141!important}

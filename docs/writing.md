@@ -103,6 +103,20 @@ Subtitle, No Spacing, Quote, Emphasis and Strong. These apply editable formattin
 not Word's inherited style definitions. **Paste** accepts formatted text or a PNG
 image when the browser allows clipboard access; keyboard paste works as usual.
 
+Folio opens in Light mode by default. A theme you chose in **Appearance** takes
+precedence and stays shared across the workspace.
+
+The **Font family** box lets you search over 200 font names, preview them, or type
+your own. Choose a font for selected text or for what you type next. In browsers
+that support it, **Find fonts on this computer** adds your local font names after
+you grant permission. That list stays in the browser; it is not sent to the server.
+**Not detected here** means the browser could not confirm that font is available.
+Folio keeps your chosen name, but displays a fallback if the font is missing.
+Install the font on the computer running your browser to use it. Office-only or
+cloud fonts are not necessarily available to other apps. Font files are not
+bundled with Folio or embedded in DOCX exports; collaborators need the same fonts
+for matching typography. Undo, autosave and DOCX export preserve font choices.
+
 **Insert** groups pages, tables, illustrations, links and comments. **Cover page**
 adds an editable title, optional subtitle and author before your draft.
 **Blank page** inserts a page at the cursor, without replacing selected text.

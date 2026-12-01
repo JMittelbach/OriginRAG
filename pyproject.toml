@@ -37,6 +37,13 @@ Repository = "https://github.com/JMittelbach/OriginRAG.git"
 Issues = "https://github.com/JMittelbach/OriginRAG/issues"
 
 [project.optional-dependencies]
+training = [
+    "torch>=2.6,<3",
+    "transformers>=5,<6",
+    "peft>=0.18,<1",
+    "accelerate>=1,<2",
+    "safetensors>=0.5,<1",
+]
 write = []
 rag = [
     "pandas",

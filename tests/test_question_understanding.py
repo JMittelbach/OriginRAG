@@ -68,6 +68,21 @@ def test_spelling_and_translation_are_checked_without_another_call(monkeypatch):
     assert result["error"] == "correction_changed_identifiers_or_numbers"
 
 
+def test_persian_question_keeps_script_and_identifiers_while_preparing_english_search(monkeypatch):
+    question = 'لطفاً نقش PF3D7_0712100 و TNF-β را توضیح بده.'
+    payload = prepared(language='fa', intent='question', corrected_question=question,
+                       normalized_question='Explain the roles of PF3D7_0712100 and TNF-beta.',
+                       search_queries=['PF3D7_0712100 TNF-beta function'])
+    monkeypatch.setattr(understanding, 'call_ollama_generate', lambda *a, **k: model_reply(payload))
+    result = understanding.understand_question(question)
+    assert result['status'] == 'ready'
+    assert result['language'] == 'fa'
+    assert result['corrected_question'] == question
+    assert result['search_queries'] == payload['search_queries']
+    payload['normalized_question'] = 'Explain the roles of PF3D7_0712200 and TNF-beta.'
+    assert understanding.understand_question(question)['error'] == 'normalization_changed_identifiers_or_numbers'
+
+
 @pytest.mark.parametrize("corrected", [[], {}, False, "", "x" * 1801])
 def test_malformed_spelling_correction_is_rejected(monkeypatch, corrected):
     monkeypatch.setattr(understanding, "call_ollama_generate", lambda *a, **k: model_reply(

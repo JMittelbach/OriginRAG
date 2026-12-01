@@ -9,7 +9,7 @@ from .web_appearance import with_appearance
 from .web_navigation import with_navigation
 
 HTML = with_navigation(with_appearance('''<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en" data-default-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Folio · Origin</title>
 <style>:root{--text:#e9f0ed}body{margin:0;background:var(--bg);color:var(--text)}</style>
 <link rel="stylesheet" href="/assets/folio/folio.css">

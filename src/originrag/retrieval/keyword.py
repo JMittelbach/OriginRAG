@@ -23,6 +23,7 @@ from originrag.retrieval.section_detection import (
     stored_section_needs_redetection,
 )
 from originrag.retrieval.section_weights import get_section_weight
+from originrag.utils.unicode_text import fold_search_unicode
 
 
 COMMON_TERMS = {
@@ -544,12 +545,8 @@ def _cached_chunk_file_records(
     return tuple(records)
 
 
-_REPLACEMENTS = {
-    "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta",
-    "–": "-", "—": "-", "\u00ad": "", "\ufb01": "fi", "\ufb02": "fl",
-}
 _NON_ASCII = re.compile(r"[^\x00-\x7f]+")
-_NON_WORD = re.compile(r"[^a-z0-9]+")
+_NON_WORD = re.compile(r"[\W_]+")
 
 
 def _drop_marks(match: re.Match[str]) -> str:
@@ -559,15 +556,13 @@ def _drop_marks(match: re.Match[str]) -> str:
 def normalize_text(value: str) -> str:
     value = (value or "").lower()
     if not value.isascii():
-        for source, target in _REPLACEMENTS.items():
-            value = value.replace(source, target)
-        value = _NON_ASCII.sub(_drop_marks, unicodedata.normalize("NFKD", value))
+        value = _NON_ASCII.sub(_drop_marks, fold_search_unicode(value))
     return _NON_WORD.sub(" ", value).strip()
 
 
 @lru_cache(maxsize=512)
 def _normalized_term_pattern(normalized_term: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![a-z0-9]){re.escape(normalized_term)}(?![a-z0-9])")
+    return re.compile(rf"(?<!\w){re.escape(normalized_term)}(?!\w)")
 
 
 def count_normalized_occurrences(normalized_text: str, term: str) -> int:
@@ -1156,12 +1151,11 @@ def _source_offset(text: str, target: int) -> int:
             if separator is None:
                 separator = start
             continue
-        lowered = char.lower()
-        fragment = unicodedata.normalize("NFKD", _REPLACEMENTS.get(lowered, lowered))
+        fragment = fold_search_unicode(char)
         for value in fragment:
             if unicodedata.combining(value):
                 continue
-            if not ("a" <= value <= "z" or "0" <= value <= "9"):
+            if not value.isalnum():
                 if separator is None:
                     separator = start
                 continue

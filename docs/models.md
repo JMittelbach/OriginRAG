@@ -1,5 +1,193 @@
 # Model setup
 
+## Fine-tuning workspace
+
+Open **Training** in the top navigation (or `/training`). This is an optional,
+separate workflow, not a new chat mode. It never downloads a checkpoint or
+replaces the model used by OriginRAG. Dataset preparation works without training
+dependencies, including on a Mac.
+
+1. Create a project and choose papers from your library. PDF page text is copied
+   into the private project; the original papers stay unchanged. If indexed page
+   text is missing, the importer reads the registered PDF directly (up to 10 such
+   PDFs per batch). Filter by library category or search, then select across result
+   pages (up to 100 per import). Unused sources can be removed from the draft without
+   deleting library PDFs or changing frozen versions. Scanned PDFs need OCR first.
+2. Review each PDF's identity and assign a study/cohort group. Reports sharing a
+   cohort and preprint/final versions belong together. Unknown relationships need
+   human checking; matching a DOI alone cannot establish independence.
+3. Add source-grounded questions and checked answers, or import JSON/JSONL batches
+   using the downloadable **Example format**. Quotations must match the cited PDF
+   page. Review every answer; editing it removes its approval. This verifies a
+   training target, not automatically the scientific truth of a claim.
+4. Open **Prepare → Check dataset**. It lists missing reviews and previews the
+   source assignments before anything is frozen. Split percentages, seed and
+   planned CV fold count are saved with the project. This is a data check, not a
+   scientific review, tokenization check or GPU memory test. Confirm the review
+   and freeze a dataset. The default split is 70/15/15 by source groups, not passages.
+   Identical DOI, title or extracted content, shared study groups, cross-paper
+   examples and repeated questions are kept together. Existing splits are
+   protected across versions. A new link across old splits blocks the freeze.
+   Automatic checks cannot detect all paraphrases or unreported cohort reuse.
+   Reused questions and longer answers also retain their split if earlier draft
+   examples are removed. Split protection applies within a training project;
+   starting a new project does not reset scientific independence.
+5. In **Training**, export the dataset or save your pilot settings: checkpoint,
+   steps, context length, LoRA rank, learning rate and gradient accumulation.
+   These settings survive reloads; saving them never starts a job. A GPU pilot
+   requires a separate, explicit start on an enabled host. Training receives only
+   training and validation examples. Loss, optimiser steps, training token
+   throughput and peak allocated GPU memory come from the worker. Validation
+   selects an adapter checkpoint and stops after three non-improving checks.
+6. Explicitly run **Compare held-out answers**. It compares the original model
+   and adapter using the same sources for up to 50 test questions, with the sample
+   size shown. Inspect factual accuracy, citations, missing information and study
+   confusion, then save human ratings and notes beside each answer. Review counts
+   are separate from training loss. Once inspected, these questions are no longer an untouched final
+   test. Lower loss does not establish better scientific answers.
+
+The initial worker supports text-only, source-grounded LoRA SFT with BF16 on one
+idle CUDA GPU. It does not implement continued pretraining, figure understanding,
+automatic answer approval, distributed training or automatic model deployment.
+Long examples fail with their token count instead of being silently truncated.
+Qwen3.5 uses its text path; vision layers are not LoRA targets. A real GPU pilot
+must validate each model/backend combination before relying on it.
+
+### Optional GPU worker setup
+
+Keep the training environment separate from the web environment. In an environment
+with a suitable CUDA-enabled PyTorch installation, install the optional extra:
+
+```bash
+python -m venv runtime/training-env
+runtime/training-env/bin/python -m pip install -e '.[training]'
+```
+
+Use that environment's **absolute** Python path in `.env`. Configure an already
+downloaded Hugging Face checkpoint containing safetensors weights, config and
+tokenizer files; a quantised Ollama/GGUF model is not interchangeable. The web UI
+cannot choose arbitrary model paths or execute shell commands.
+
+```dotenv
+ORIGINRAG_TRAINING_PYTHON=/absolute/path/to/runtime/training-env/bin/python
+ORIGINRAG_TRAINING_MODELS={"Qwen3.5-9B":"/absolute/path/to/Qwen3.5-9B"}
+ORIGINRAG_TRAINING_ENABLED=0
+ORIGINRAG_TRAINING_USERS=your_account_name
+ORIGINRAG_TRAINING_MIN_VRAM_GB=28
+ORIGINRAG_TRAINING_MIN_DISK_GB=20
+```
+
+Keep training disabled while preparing and checking the workflow. Set
+`ORIGINRAG_TRAINING_ENABLED=1` only when an authorised training run is intended.
+Restart the web service after host configuration changes, then use **Check
+training host**. The memory budget is an admission threshold, not a fit guarantee.
+This reference worker uses Transformers/PyTorch/PEFT, not Unsloth's optimised
+kernels, so do not assume published Unsloth memory/speed figures apply. Record
+the tested package versions before longer runs; each run also saves them. The
+checkpoint fingerprint records configuration and file size/modification metadata,
+not full weight-file checksums. Keep the configured base checkpoint immutable.
+
+On a shared server, only admins may start/check/stop jobs unless the explicit
+`ORIGINRAG_TRAINING_USERS` allowlist is set. Setting it also restricts admins.
+Every signed-in user has private datasets and runs. Local browser operation needs
+no account. Mutations require the existing CSRF or local-browser token checks.
+
+The worker refuses a GPU with existing compute processes and uses a host lock
+against another OriginRAG training job. It never unloads another user's model.
+The check is **not a GPU reservation**: schedule a training window so other tools
+do not start jobs on the same GPU. No CPU fallback starts a slow training job.
+**Stop job** requests cancellation at the next safe boundary; model loading or an
+individual GPU operation may take time. Completed adapter checkpoints remain.
+An interrupted run is not silently resumed or marked successful. Start a new run
+from the frozen dataset after resolving the problem.
+
+Data live under the current user's chat-output directory in `training/`:
+`workspace.sqlite3` contains drafts and frozen versions; `runs/<id>/` contains
+configuration, status, local logs, evaluation outputs and the best adapter.
+These paths are ignored by Git. Checkpoints, datasets and papers are never sent
+to a remote training service. The worker uses offline model loading and disables
+remote model code. Training does not activate or export the adapter to Ollama;
+validate and convert it separately before deployment.
+
+Pilot limits are 2,000 papers, 128 MiB of extracted source text and 2,000 reviewed
+examples per project. Imports are limited to 100 items at a time. Dataset versions
+contain only the cited passages rather than another copy of every full paper.
+
+**ROC-AUC** is available only for binary-labelled test tasks through an explicit
+external-probability import. The report identifies those probabilities as supplied
+data, not verified worker predictions. IDs must match every frozen test example;
+one-class tests show AUC as unavailable. It is not an overall chatbot-quality score.
+
+Implementation references: [Transformers Trainer](https://huggingface.co/docs/transformers/en/main_classes/trainer),
+[PEFT LoRA](https://huggingface.co/docs/peft/main/en/package_reference/lora), and
+[Qwen3.5 fine-tuning notes](https://unsloth.ai/docs/models/qwen3.5/fine-tune).
+
+### Test the workflow without training
+
+Export a frozen dataset from the workspace. From the repository root, use the
+isolated training Python to check its integrity, grouped folds and tokenization:
+
+```bash
+PYTHONPATH=src runtime/training-env/bin/python -m originrag.training_preflight \
+  --snapshot /absolute/path/to/dataset.json \
+  --output runtime/preflight \
+  --checkpoint /absolute/path/to/Qwen3.5-9B \
+  --context 4096 --folds 5
+```
+
+Omit `--checkpoint` for a data-only check without model dependencies. To also
+test loading and two forward passes on an idle CUDA GPU, append
+`--forward-only --lock-path runtime/training/gpu.lock` after creating that lock
+directory. Use the **same host lock path** as the actual training worker.
+Nothing is downloaded by this command. It does not create an optimiser, call
+backward, update weights, save an adapter or replace the chat model.
+It checks initial adapter/base loss agreement, unchanged adapter parameters and
+absence of gradients. Only development examples are tokenized or sent to Qwen.
+This does **not** test backward-pass memory, training speed or biological quality.
+The report records the limitations and actual package/GPU versions.
+
+For technical fixtures, API project creation supports
+`"purpose": "technical_preflight"`. Their frozen exports are explicitly barred
+from training and answer-comparison jobs, even on an enabled training host.
+Paper-level fixture groups must not be mistaken for adjudicated independent
+studies. Keep private reports and datasets in ignored runtime/output folders.
+
+### Plan clean cross-validation
+
+In the browser, open **Training → Cross-validation plan → Preview grouped folds**
+after freezing a dataset. The table shows each fold's training, early-stopping
+and assessment counts. Download the plan to retain its exact assignments. The
+fold count and seed come from **Prepare → Split settings**. No training or model
+evaluation starts when generating this plan.
+
+The preflight prepares five grouped development folds by default. It pools the
+original training and validation partitions, leaving the final test separate.
+Each fold has its own training groups, inner early-stopping groups and outer
+assessment groups. Every development example is assessed once. Split assignment
+is deterministic and balanced by example count, not automatically stratified by
+biology or outcome. Too few source groups blocks the plan.
+
+`POST /api/training` with `action: "plan_cv"`, `project_id`, `snapshot_id`,
+`folds` and `seed` returns the same plan using normal account/CSRF checks.
+`training_validation.cv_training_payload` validates the plan and exports only
+training/inner-validation examples for one fold, excluding outer assessment and
+the final test. This is **planning**, not an automatic multi-fold training
+runner; the current web training action still uses the original single split.
+
+Before training, adjudicate shared cohorts, reused reference sequences, parasite
+lines, duplicate publications and supplements at the level appropriate to the
+question. Grouping by paper alone is insufficient. Check paraphrased questions
+and answers for leakage too. Start every fold from the same base checkpoint and
+a fresh adapter. Choose settings using development results, then make one final
+comparison on the reserved test. Repeatedly inspecting that test makes it a
+development set, not an independent final evaluation.
+
+Evaluate citation support, biological correctness, study/cohort confusion,
+missing information and appropriate uncertainty alongside loss. ROC-AUC needs
+an explicitly defined binary task with both classes; it is not a score for free
+text answers. Compare base and adapted models with the same retrieved sources.
+See [grouped cross-validation](https://scikit-learn.org/stable/modules/cross_validation.html#cross-validation-iterators-for-grouped-data).
+
 ## Choose models in the web app
 
 Open **Models** in the chat header or Quill editor, or **Settings → Models & runtimes**,

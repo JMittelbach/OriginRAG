@@ -74,7 +74,7 @@ def reference_like_passage(text: str) -> bool:
 def classify_chunk_quality(text: str) -> ChunkQuality:
     stripped = (text or "").strip()
     char_count = len(stripped)
-    words = re.findall(r"[A-Za-z0-9α-ωΑ-Ω]+(?:[-'][A-Za-z0-9α-ωΑ-Ω]+)?", stripped)
+    words = re.findall(r"[^\W_]+(?:[-'\u200c][^\W_]+)*", stripped)
     word_count = len(words)
     lower = stripped.lower()
     lines = [line.strip() for line in stripped.splitlines() if line.strip()]

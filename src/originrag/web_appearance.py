@@ -8,7 +8,7 @@ APPEARANCE_SCRIPT = r"""
   const key = "originrag.appearance.v1";
   const modes = ["system", "light", "dark", "black"];
   const backgrounds = ["mountain-moon", "lunar-horizon", "city-cat", "digital-dna", "moonlit-garden", "artwork", "slate", "ocean", "forest", "plum"];
-  const defaults = {mode: "dark", background: "city-cat"};
+  const defaults = {mode: document.documentElement.dataset.defaultTheme === "light" ? "light" : "dark", background: "city-cat"};
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   function normalise(value) {
     return {

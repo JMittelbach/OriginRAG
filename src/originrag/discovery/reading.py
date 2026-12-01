@@ -106,8 +106,8 @@ def reading_prompt(question, items, history, window=8192, reserve=1000, *, quote
     records = [{k: p.get(k, '') for k in ('title', 'doi', 'author', 'year', 'journal', 'abstract')}
                for p in items]
     instructions = (
-        'Discuss ONLY these selected papers with their reader. Answer the actual question, in English '
-        'unless another language is explicitly requested. Respect requested length, e.g. three short sentences. '
+        'Discuss ONLY these selected papers with their reader. Answer the actual question, following '
+        'response_language for the reply language. Respect requested length, e.g. three short sentences. '
         'You have publisher/index metadata and ABSTRACTS ONLY, not the full text, figures or supplements. '
         'Use only these abstracts for factual claims. Do not fill gaps from your knowledge, earlier replies '
         'or other papers. If a sample size, experimental detail or result is not stated, say it is not '

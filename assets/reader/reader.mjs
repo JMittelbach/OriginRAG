@@ -3,6 +3,7 @@ import {navigation} from './navigation.mjs';
 import {readingTools} from './reading-tools.mjs';
 import {readingStatus} from './reading-status.mjs';
 import {paperNotebook} from './paper-notebook.mjs';
+import {paperPrinting} from './printing.mjs';
 import {requestJSON} from '/assets/workspace/request.mjs';
 
 GlobalWorkerOptions.workerSrc = '/assets/vendor/pdfjs/legacy/build/pdf.worker.min.mjs';
@@ -27,6 +28,7 @@ const navigate = navigation({getPdf:()=>pdf,getPage:()=>currentPage,getZoom:()=>
 const reading = readingTools({getPdf:()=>pdf,getPage:()=>currentPage,getZoom:()=>zoom,renderPage,status,getReady:()=>ready,getSaving:()=>saving});
 const readTracker = readingStatus({paperId,status});
 const notebook = paperNotebook({paperId,status});
+const printing = paperPrinting({status});
 function showNotesTab(name, focus=false) {
   const paper = name === 'paper';
   $('highlightNotesPanel').hidden=paper;
@@ -76,7 +78,7 @@ function controls() {
   $('selectionTools').hidden = $('highlight').disabled;
   if(document.activeElement!==$('pageNumber')) $('pageNumber').value = currentPage;
   $('zoomLabel').textContent = Math.round(zoom * 100) + '%';
-  noteState(); reading.update();
+  noteState(); reading.update(); printing.update();
 }
 async function api(method, payload) {
   const token = document.cookie.split('; ').find(c => c.startsWith('pfempire_csrf='))?.slice('pfempire_csrf='.length) || '';

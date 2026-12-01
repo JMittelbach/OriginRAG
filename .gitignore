@@ -58,6 +58,8 @@ embeddings/
 *.pdf
 *.[pP][dD][fF]
 *.jsonl
+*.safetensors
+*.gguf
 *.bib
 *.log
 *.sqlite3

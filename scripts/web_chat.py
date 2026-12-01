@@ -2366,12 +2366,28 @@ def _catalog_words(value: str) -> str:
     return _WORD_DASH.sub(" ", folded)
 
 
-@lru_cache(maxsize=4)
 def library_catalog(
     registry_path: str = str(REPO_ROOT / "data/metadata/paper_registry.tsv"),
     papers_path: str = str(REPO_ROOT / "data/metadata/papers.tsv"),
     bib_dir: str = "",
     chunks_dir: str = str(REPO_ROOT / "data/chunks"),
+    *,
+    for_chat: bool = False,
+) -> tuple[dict[str, object], ...]:
+    from originrag.library_topic_overrides import apply_library_topic_overrides
+
+    catalogue = _library_catalog_cached(registry_path, papers_path, bib_dir, chunks_dir, for_chat=for_chat)
+    if for_chat:
+        return catalogue
+    return apply_library_topic_overrides(catalogue, Path(papers_path).with_name('library_topic_overrides.json'))
+
+
+@lru_cache(maxsize=4)
+def _library_catalog_cached(
+    registry_path: str,
+    papers_path: str,
+    bib_dir: str,
+    chunks_dir: str,
     *,
     for_chat: bool = False,
 ) -> tuple[dict[str, object], ...]:
@@ -2454,6 +2470,10 @@ def library_catalog(
             ),
         )
     )
+
+
+library_catalog.cache_clear = _library_catalog_cached.cache_clear
+library_catalog.cache_info = _library_catalog_cached.cache_info
 
 
 def list_scope(settings):
@@ -2653,6 +2673,8 @@ def search_library_catalog(
             for item in source
             if str(item.get("falciparum_topic") or "").casefold() == topic_key
         )
+    elif clean_scope.startswith("topic:"):
+        source = tuple(item for item in source if str(item.get("topic") or "").casefold() == clean_scope[6:])
 
     def match_score(item):
         title = _catalog_words(str(item.get("title") or ""))
@@ -2845,6 +2867,21 @@ def build_handler(
             if not context:
                 return
             current_app, user, _ = context
+            if parsed.path in {'/training', '/api/training'}:
+                from originrag.web_training import HTML as TRAINING_HTML, handle_training
+                from originrag.training_runtime import training_allowed
+                local = not auth_store and local_browser_request(self.server.server_address, self.client_address, self.headers)
+                if not (local or user):
+                    self.respond_json({'error': 'Use a local browser or sign in.'}, status=403)
+                    return
+                if parsed.path == '/training':
+                    self.respond_text(navigation_for_profile(TRAINING_HTML, runtime_profile, accounts_enabled=bool(auth_store)), content_type='text/html; charset=utf-8')
+                else:
+                    handle_training(self, parsed.query, REPO_ROOT / current_app.out_dir, REPO_ROOT,
+                        reviewer=user.username if user else 'local', can_train=bool(local or training_allowed(user)),
+                        token=local_import_token if local else '', catalogue=library_catalog,
+                        extraction_dir=(REPO_ROOT / current_app.settings.chunks_dir).parent / 'extracted_text')
+                return
             if parsed.path == '/api/dictation':
                 local = not auth_store and local_browser_request(self.server.server_address, self.client_address, self.headers)
                 if not (local or user):
@@ -3175,6 +3212,26 @@ def build_handler(
                 turn_jobs.recover_persisted(owner_key, current_app)
             if auth_store and not self.valid_csrf(session_token):
                 self.respond_json({"error": "invalid CSRF token"}, status=HTTPStatus.FORBIDDEN)
+                return
+            if parsed.path == '/api/training':
+                from originrag.web_training import handle_training
+                from originrag.training_runtime import training_allowed
+                local = not auth_store and local_browser_request(self.server.server_address, self.client_address, self.headers)
+                if not auth_store and not (local and hmac.compare_digest(
+                        self.headers.get('X-OriginRAG-Local-Token', ''), local_import_token)):
+                    self.respond_json({'error': 'Reload the local training page or sign in.'}, status=403)
+                    return
+                try:
+                    if self.headers.get_content_type() != 'application/json':
+                        raise ValueError('Use a JSON request.')
+                    payload = self.read_json_body(reject_duplicate_fields=True)
+                except (ValueError, UnicodeError) as exc:
+                    self.respond_json({'error': str(exc)}, status=400)
+                    return
+                handle_training(self, parsed.query, REPO_ROOT / current_app.out_dir, REPO_ROOT,
+                    reviewer=user.username if user else 'local', can_train=bool(local or training_allowed(user)),
+                    payload=payload, catalogue=library_catalog,
+                    extraction_dir=(REPO_ROOT / current_app.settings.chunks_dir).parent / 'extracted_text')
                 return
             if parsed.path == '/api/dictation':
                 if not auth_store and not (local_browser_request(self.server.server_address, self.client_address, self.headers)
@@ -7178,7 +7235,20 @@ INDEX_HTML = r"""<!doctype html>
       align-items: center;
       color: var(--muted);
       font-size: 10.5px;
+      width: 100%;
+      height: auto;
+      min-height: 0;
+      font-weight: 400;
+      line-height: 1.4;
+      padding: 2px 0;
+      border: 0;
+      border-radius: 3px;
+      background: transparent;
+      text-align: left;
+      cursor: pointer;
     }
+    .library-stats-group:hover { background: var(--panel-3); }
+    .library-stats-group:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
     .library-stats-swatch {
       width: 8px;
       height: 8px;
@@ -7307,7 +7377,9 @@ INDEX_HTML = r"""<!doctype html>
       text-transform: uppercase;
       letter-spacing: .04em;
     }
+    .bubble, #message { font-family: Inter, system-ui, "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
     .bubble {
+      text-align: start;
       background: rgba(9, 20, 28, .93);
       border: 1px solid var(--line);
       border-radius: 16px;
@@ -7316,6 +7388,7 @@ INDEX_HTML = r"""<!doctype html>
       white-space: pre-wrap;
     }
     .user .bubble {
+      unicode-bidi: plaintext;
       margin-left: auto;
       max-width: 760px;
       background: rgba(18, 38, 48, .94);
@@ -7368,14 +7441,16 @@ INDEX_HTML = r"""<!doctype html>
     .markdown p {
       margin: 0 0 10px;
     }
-    .markdown ul {
+    .markdown ul, .markdown ol {
       margin: 0 0 12px;
-      padding-left: 20px;
+      padding-inline-start: 20px;
     }
     .markdown li {
       margin: 5px 0;
     }
     .markdown pre, .markdown table { max-width: 100%; overflow-x: auto; }
+    .markdown :is(code, pre) { direction: ltr; unicode-bidi: isolate; text-align: left; }
+    .markdown a { unicode-bidi: isolate; }
     .markdown table { display: block; border-collapse: collapse; }
     .markdown th, .markdown td { padding: .3em .6em; border: 1px solid var(--line); }
     .meta {
@@ -8110,7 +8185,7 @@ INDEX_HTML = r"""<!doctype html>
         </div>
         <div class="composer-inner">
           <label class="sr-only" for="message">Research question</label>
-          <textarea id="message" placeholder="Ask a question about your corpus..." required></textarea>
+          <textarea id="message" dir="auto" placeholder="Ask a question about your corpus..." required></textarea>
           <button id="dictate" type="button" title="Dictate question" aria-label="Dictate question" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 10.5v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></svg>
           </button>
@@ -8386,6 +8461,7 @@ INDEX_HTML = r"""<!doctype html>
       roleEl.className = "role";
       roleEl.textContent = role === "user" ? "You" : "OriginRAG";
       const bubble = document.createElement("div");
+      bubble.dir = "auto";
       bubble.className = role === "assistant" ? "bubble markdown" : "bubble";
       if (role === "assistant") {
         renderMarkdown(bubble, text, result);
@@ -8595,6 +8671,7 @@ INDEX_HTML = r"""<!doctype html>
     }
 
     function renderMarkdown(container, text, result = null) {
+      container.dir = 'auto';
       const lines = String(text || "").split("\n");
       if (result?.task === "web_discovery" && result.show_external_cards !== false) {
         const heading = document.createElement('p'); heading.textContent = text; heading.style.whiteSpace = 'pre-line'; container.append(heading);
@@ -8648,6 +8725,7 @@ INDEX_HTML = r"""<!doctype html>
             else appendCitationAwareText(parent, token.content, citationSources, result);
           } else if (token.type === "code_inline" || token.type === "code_block" || token.type === "fence") {
             const code = document.createElement("code");
+            code.dir = 'ltr';
             code.textContent = token.content;
             if (token.type === "code_inline") parent.append(code);
             else { const pre = document.createElement("pre"); pre.append(code); parent.append(pre); }
@@ -8669,6 +8747,7 @@ INDEX_HTML = r"""<!doctype html>
             }
             const link = href && (/^https?:\/\//i.test(href) || readerLink);
             const el = document.createElement(link ? "a" : tags.includes(token.tag) ? token.tag : "span");
+            if (link || ['p', 'ul', 'ol', 'li', 'blockquote', 'th', 'td', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(token.tag)) el.dir = 'auto';
             if (link) {
               el.href = href; el.target = "_blank"; el.rel = "noopener noreferrer";
               if (readerLink) el.className = 'paper-page-citation';
@@ -8680,6 +8759,11 @@ INDEX_HTML = r"""<!doctype html>
         }
       }
       draw(parser.parse(String(text || ""), {}));
+      for (const block of container.querySelectorAll('ul, ol, li, blockquote')) {
+        const direction = document.createElement('bdi');
+        direction.dir = 'auto'; direction.textContent = block.textContent;
+        block.dir = direction.matches(':dir(rtl)') ? 'rtl' : 'ltr';
+      }
     }
 
     function appendPaperPageText(container, text, result) {
@@ -10546,7 +10630,7 @@ INDEX_HTML = r"""<!doctype html>
       metadata.textContent = [paper.author, paper.year, paper.journal].filter(Boolean).join(" · ") || "Bibliographic details unavailable";
       const category = document.createElement("span");
       category.className = "library-paper-category";
-      category.textContent = paper.falciparum_topic_label || paper.topic_label || libraryCategoryLabel(paper.category || paper.collection);
+      category.textContent = (paper.topic_curated && paper.topic_label) || paper.falciparum_topic_label || paper.topic_label || libraryCategoryLabel(paper.category || paper.collection);
       const links = document.createElement("div");
       links.className = "library-paper-links";
       if (paper.doi_url) {
@@ -10631,10 +10715,16 @@ INDEX_HTML = r"""<!doctype html>
           option.textContent = `${item.label} (${Number(item.count || 0).toLocaleString()})`;
           libraryScope.appendChild(option);
         }
+        for (const item of data.groups || []) {
+          const option = document.createElement("option");
+          option.value = `topic:${item.group}`;
+          option.textContent = `${item.label} (${Number(item.count || 0).toLocaleString()})`;
+          libraryScope.appendChild(option);
+        }
         if ([...libraryScope.options].some((option) => option.value === selectedScope)) {
           libraryScope.value = selectedScope;
         }
-        const colors = ["#46cfc1", "#7aa2f7", "#f2c879", "#ef8a80", "#b18ceb", "#ed91c4", "#95bf70", "#df9f61", "#7da6b5", "#657681"];
+        const colors = ["#46cfc1", "#7aa2f7", "#f2c879", "#ef8a80", "#b18ceb", "#ed91c4", "#95bf70", "#df9f61", "#7da6b5", "#657681", "#c8a99a"];
         const groups = (data.groups || []).filter((item) => Number(item.count || 0) > 0);
         let position = 0;
         const segments = [];
@@ -10645,8 +10735,16 @@ INDEX_HTML = r"""<!doctype html>
           position += total ? (countValue / total) * 100 : 0;
           const color = colors[index % colors.length];
           segments.push(`${color} ${start.toFixed(3)}% ${position.toFixed(3)}%`);
-          const row = document.createElement("div");
+          const row = document.createElement("button");
+          row.type = "button";
           row.className = "library-stats-group";
+          row.title = `Browse ${item.label}`;
+          row.addEventListener("click", () => {
+            libraryScope.value = `topic:${item.group}`;
+            librarySearch.value = "";
+            closeLibraryStats();
+            openLibraryBrowser();
+          });
           const swatch = document.createElement("span");
           swatch.className = "library-stats-swatch";
           swatch.style.background = color;

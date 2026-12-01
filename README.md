@@ -142,6 +142,8 @@ to add papers while the service is running.
   An optional project chat proposes edits for you to accept or reject.
 - **Folio:** write visually with formatting, tables and images, then export DOCX,
   HTML, text or PDF. Complex Word layouts may not survive conversion exactly.
+- **Fine-tuning:** prepare reviewed datasets, protect study-level holdouts and
+  manage optional GPU training from **Models**. [Setup and limits](docs/models.md#fine-tuning-workspace).
 
 The full installation connects these tools in one navigation bar. Standalone
 installations keep their own tools without the suite switcher. See the

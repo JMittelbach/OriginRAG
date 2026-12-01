@@ -14,7 +14,7 @@ from originrag.analysis.evidence_pack_grading import (
     epistemic_causal_comparison_question,
 )
 from originrag.analysis.template_answers import clean_evidence_text
-from originrag.reply_language import reply_language
+from originrag.reply_language import conversation_language_instruction, reply_language
 
 
 SUPPORTED_TASKS = {"answer", "gaps", "hypothesis", "sources"}
@@ -842,6 +842,8 @@ Explicit response-shape request:
 
 
 def _language_block(question: str) -> str:
+    if reply_language(question) == 'fa':
+        return '\nLanguage requirement:\n' + conversation_language_instruction(question) + '\nKeep fixed audit headings required by the output schema unchanged.\n'
     if reply_language(question) != 'de':
         return "Write the answer in English by default, unless a different output language was explicitly requested."
     return """

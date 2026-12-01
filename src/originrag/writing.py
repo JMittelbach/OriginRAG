@@ -19,6 +19,7 @@ from .writing_merge import MergeConflict, merge_files, merge_value, project_basi
 TEXT_TYPES = {'.tex', '.bib', '.sty', '.cls', '.bst', '.bbl', '.txt', '.md', '.csv'}
 BINARY_TYPES = {'.png', '.jpg', '.jpeg', '.pdf'}
 MAX_PROJECT_BYTES = 12_000_000
+MAX_COLLECTION_PAPERS = 2000
 
 STARTER = r'''\documentclass[11pt]{article}
 \usepackage[margin=2.5cm]{geometry}
@@ -785,8 +786,8 @@ class WritingStore:
                         elif paper not in data['papers']:
                             if not any(p['paper_id'] == paper for p in catalogue):
                                 raise ValueError('Paper not found in the corpus.')
-                            if len(data['papers']) >= 500:
-                                raise ValueError('A collection holds up to 500 papers.')
+                            if len(data['papers']) >= MAX_COLLECTION_PAPERS:
+                                raise ValueError(f'A collection holds up to {MAX_COLLECTION_PAPERS} papers.')
                             data['papers'].append(paper)
                 if kind == 'projects':
                     self._automatic_bibliography(db, key, data, catalogue)

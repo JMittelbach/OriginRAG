@@ -36,16 +36,18 @@ def test_account_visibility_is_rendered_from_auth_mode_not_install_profile(profi
 def test_local_http_pages_hide_account_before_javascript_runs(workspace_server):
     base, _ = workspace_server
     port = int(base.rsplit(':', 1)[1])
-    for path in ('/chat', '/bookshelf', '/library', '/write', '/folio', '/reader?paper_id=P1'):
+    for path in ('/chat', '/bookshelf', '/library', '/write', '/folio', '/training', '/reader?paper_id=P1'):
         status, _, html = request(port, 'GET', path)
         assert status == 200
         controls = NavigationControls(html.decode()).controls
         assert 'hidden' in controls['globalAccount'], path
+        header = html.decode().split('</header>', 1)[0]
+        assert '<a href="/training">Training</a>' in header, path
 
 
 def test_authenticated_http_pages_keep_account_even_on_loopback(profile_server):
     profile, port, headers, _, _, _ = profile_server
-    paths = ['/bookshelf', '/library', '/reader?paper_id=P1']
+    paths = ['/bookshelf', '/library', '/training', '/reader?paper_id=P1']
     if profile != 'write':
         paths.append('/chat')
     if profile != 'rag':
